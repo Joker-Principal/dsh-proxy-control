@@ -78,6 +78,25 @@ dsh plugin --profile desktop add "/绝对路径/dsh-proxy-control"
 
 两点：`.env` 只在启动时读一次，改它要重启；官方解析器在只设 `HTTPS_PROXY` 时 `http://` 目标仍直连，要两者都走就一起写。
 
+## DSH 的网络请求
+
+插件驱动的是 undici 的**全局 dispatcher**，所以能覆盖的正是"走全局 `fetch` 的那些"；自己 `new Agent` 的、WebSocket、以及另一个进程的网络栈都碰不到。下表对着源码（`dsh-v0.2.1-rc.3`）逐个核对过：
+
+| 流量 | 实际怎么发出 | 能否经由代理 |
+|---|---|---|
+| LLM 对话 | 全局 `fetch` | ✅ |
+| Web 搜索 | 全局 `fetch` | ✅ |
+| 联网抓取 `web_fetch` | 判"走代理"时用策略交回的 dispatcher，判"直连"时自建 Agent | ✅（走代理时） |
+| 账号与配额 | 全局 `fetch` | ✅ |
+| 语音转文字（实验） | 全局 `fetch` | ✅ |
+| 子进程（bash / pwsh / git / pnpm / curl…） | 继承 `HTTP(S)_PROXY` 与 `NODE_USE_ENV_PROXY=1` | ✅ |
+| 遥测（OTEL） | `node:https` + 自带 Agent | ❌ 不过全局 dispatcher |
+| Web 界面、GitHub webhook | 入站 | 不适用 |
+| HMR 与浏览器连接 | WebSocket | ❌ 上游不走代理 |
+| Electron 自身（自动更新、登录页） | 另一个进程 | ❌ |
+
+已在 **DSH 0.2.0-rc.2** 与 **0.2.1-rc.3** 上验证 —— 这两版随附的策略包分别是 `@deepseek-ai/dsh-http-proxy` 的 0.2.0-rc.2 与 0.2.1-rc.3，版本号与 DSH 保持一致。
+
 ## 已知限制
 
 - **不支持 SOCKS**：策略只接受 `http:` / `https:`，填了会被明确拒绝并说明原因。

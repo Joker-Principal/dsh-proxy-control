@@ -1,0 +1,58 @@
+name: test
+
+# 用 npm 上发布的那一份策略包跑测试，**不需要 app.asar**。
+#
+# 策略包的版本与 DSH 版本一一对应（`dsh-v0.2.1-rc.3` ↔ `@deepseek-ai/dsh-http-proxy@0.2.1-rc.3`），
+# 所以 matrix 里的每一项，就是"我们声称支持的一个 DSH 版本"。加一个版本 = 加一行。
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        dsh:
+          - '0.2.0-rc.2'
+          - '0.2.1-rc.3'
+          - '0.2.1-rc.4'
+    name: DSH ${{ matrix.dsh }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 从 npm 准备测试运行时
+        run: |
+          set -euo pipefail
+          mkdir -p .test-runtime
+          printf '{"name":"test-runtime","private":true}\n' > .test-runtime/package.json
+          npm install --prefix .test-runtime --no-save --no-audit --no-fund \
+            "@deepseek-ai/dsh-http-proxy@${{ matrix.dsh }}" \
+            @deepseek-ai/schemastery
+          # 测试按 "<runtime>/node_modules/@deepseek-ai/dsh/package.json" 定位运行时锚点；
+          # 这里只需要那个路径存在，测试本身不会 import dsh 这个包。
+          mkdir -p .test-runtime/node_modules/@deepseek-ai/dsh
+          printf '{"name":"@deepseek-ai/dsh","version":"%s"}\n' "${{ matrix.dsh }}" \
+            > .test-runtime/node_modules/@deepseek-ai/dsh/package.json
+
+      - name: 验证运行时布局
+        run: |
+          set -euo pipefail
+          test -f .test-runtime/node_modules/@deepseek-ai/dsh-http-proxy/lib/index.js
+          test -f .test-runtime/node_modules/@deepseek-ai/schemastery/lib/index.mjs
+          test -d .test-runtime/node_modules/undici
+          echo "运行时就绪，node_modules 里有：$(ls .test-runtime/node_modules | tr '\n' ' ')"
+
+      - name: 跑测试
+        run: npm test
+        env:
+          DSH_TEST_RUNTIME: .test-runtime

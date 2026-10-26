@@ -78,6 +78,25 @@ When the parentheses read "this plugin's configuration", the plugin's policy is 
 
 Two points: `.env` is read once at launch only, so changing it requires a restart; with only `HTTPS_PROXY` set the official parser still sends `http://` targets direct — set both to route both.
 
+## DSH's network requests
+
+The plugin drives undici's **global dispatcher**, so what it covers is exactly the traffic that goes through the global `fetch`. Anything that creates its own `Agent`, uses WebSocket, or lives in another process is out of reach. The table below was checked against the source of `dsh-v0.2.1-rc.3`:
+
+| Traffic | How it is actually sent | Through the proxy |
+|---|---|---|
+| LLM chat | global `fetch` | ✅ |
+| Web search | global `fetch` | ✅ |
+| `web_fetch` | uses the dispatcher the policy hands back when the route says "proxy"; builds its own Agent when the route says "direct" | ✅ (when proxied) |
+| Account and quota | global `fetch` | ✅ |
+| Speech to text (experimental) | global `fetch` | ✅ |
+| Subprocesses (bash / pwsh / git / pnpm / curl…) | inherit `HTTP(S)_PROXY` and `NODE_USE_ENV_PROXY=1` | ✅ |
+| Telemetry (OTEL) | `node:https` with its own Agent | ❌ bypasses the global dispatcher |
+| Web UI, GitHub webhook | inbound | n/a |
+| HMR and browser connection | WebSocket | ❌ not proxied upstream |
+| Electron itself (auto-update, sign-in) | another process | ❌ |
+
+Verified on **DSH 0.2.0-rc.2** and **0.2.1-rc.3** — they ship `@deepseek-ai/dsh-http-proxy` 0.2.0-rc.2 and 0.2.1-rc.3 respectively, versioned in lockstep with DSH.
+
 ## Known limitations
 
 - **SOCKS is not supported**: the policy only accepts `http:` / `https:`; entering one is explicitly rejected with the reason.
