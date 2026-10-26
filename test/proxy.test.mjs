@@ -38,8 +38,25 @@ for (const variable of ["http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY"
 
 // ---- 1. 准备运行时（原先由开发脚本承担，现已内联到这里）----
 
-/** 桌面版默认安装位置。 */
-const DEFAULT_ASAR = "C:\\workspace\\Programma\\dsh\\resources\\app.asar";
+/**
+ * 候选的 app.asar 位置。
+ *
+ * 不写死某台机器的安装路径：先看 `DSH_APP_ASAR`，再看几处常见的桌面版安装目录。
+ * 一个都找不到时，下面会把试过的路径全列出来。
+ *
+ * @returns 候选路径列表。
+ */
+function candidateAsarPaths() {
+	const fromEnv = String(process.env.DSH_APP_ASAR ?? "").trim();
+	if (fromEnv !== "") return [fromEnv];
+	const roots = [process.env.LOCALAPPDATA === undefined ? "" : join(process.env.LOCALAPPDATA, "Programs"), process.env.ProgramFiles, process.env["ProgramFiles(x86)"]].filter(
+		(root) => typeof root === "string" && root !== ""
+	);
+	const directories = ["dsh", "DeepSeek Harness"];
+	const candidates = [];
+	for (const root of roots) for (const directory of directories) candidates.push(join(root, directory, "resources", "app.asar"));
+	return candidates;
+}
 
 /** 要解出来的条目（文件或目录前缀）；asar 里的路径以 `dsh/` 开头。 */
 const PACKAGES = [
@@ -135,7 +152,13 @@ const runtimeDir = specifiedRuntime !== "" ? resolve(specifiedRuntime) : resolve
 if (fs.existsSync(join(runtimeDir, ANCHOR))) {
 	console.log(`测试运行时已就绪：${runtimeDir}`);
 } else if (specifiedRuntime === "") {
-	extractRuntime(String(process.env.DSH_APP_ASAR ?? "").trim() || DEFAULT_ASAR, runtimeDir);
+	const candidates = candidateAsarPaths();
+	const asarPath = candidates.find((candidate) => fs.existsSync(candidate));
+	if (asarPath === undefined) {
+		console.error(`找不到 app.asar，试过：\n  ${candidates.join("\n  ")}\n用 DSH_APP_ASAR 指定它的路径，或用 DSH_TEST_RUNTIME 直接指向一份已有的运行时。`);
+		process.exit(1);
+	}
+	extractRuntime(asarPath, runtimeDir);
 } else {
 	// 显式指定了 DSH_TEST_RUNTIME 就不再解包（那是调用方自己的运行时），但指到一份不完整的
 	// 目录上必须当场说清楚 —— 否则下面只会抛一个看不出所以然的 MODULE_NOT_FOUND。
@@ -309,7 +332,7 @@ async function call(handler, { method = "GET", body, remoteAddress = "127.0.0.1"
  * @param path - 提供该层的文件路径。
  * @returns 快照对象。
  */
-function launchSnapshot(values, source = "user-env", path = "C:\\Users\\Joker\\.dsh\\.env") {
+function launchSnapshot(values, source = "user-env", path = "C:\Users\me\\.dsh\\.env") {
 	return {
 		get: (name) => {
 			for (const candidate of [name, name.toUpperCase()]) {

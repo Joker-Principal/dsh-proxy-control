@@ -105,7 +105,7 @@ These two are published to subprocesses only after the policy is installed. In t
 
 ```
 proxy-control：出站请求经由 http://127.0.0.1:7890（手动指定），直连名单 api.deepseek.com
-proxy-control：不干预路由（启动环境里没有代理设置（查过 C:\Users\Joker\.dsh\.env），按直连处理）
+proxy-control：不干预路由（启动环境里没有代理设置（查过 C:\Users\me\.dsh\.env），按直连处理）
 proxy-control：不干预路由（启动环境里有 http://127.0.0.1:7890，插件不插手（那就是启动器那层在生效））
 proxy-control：无法使用 <地址>（<原因>），出站请求保持直连
 ```
