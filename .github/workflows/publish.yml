@@ -1,17 +1,17 @@
 name: publish
 
-# 版本号变了就自动发到 npm；没变就跳过（不会把每次推送都变成一次发布）。
+# 打 tag 才发布：`master` 只当开发备份，推送不会触发任何发布动作。
 #
 # 发布线程：
-#   1. 改代码 → `npm version patch`（或 minor/major）→ `git push`
-#   2. 这个 workflow 发现 package.json 里的版本在 npm 上还不存在 → `npm publish`
-#   3. 版本已经发过 → 打一行 notice 就结束，不会报红
+#   1. 改代码 → `npm version patch`（会顺手打上 vX.Y.Z 的 tag）→ `git push --follow-tags`
+#   2. 这个 workflow 因 tag 触发 → 版本在 npm 上还不存在 → `npm publish`
+#   3. 版本已经发过（比如重复推同一个 tag）→ 打一行 notice 就结束，不会报红
 #
 # 需要一次性准备：仓库 secret `NPM_TOKEN`（npm 的 Automation token，见提交说明）。
 
 on:
   push:
-    branches: [master]
+    tags: ['v*']
   workflow_dispatch:
 
 concurrency:
