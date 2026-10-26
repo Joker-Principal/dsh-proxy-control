@@ -27,7 +27,9 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node test/proxy.test.mjs"
+    "pretest": "node test/runtime.mjs",
+    "test": "node test/proxy.test.mjs",
+    "runtime": "node test/runtime.mjs --force"
   },
   "engines": {
     "node": ">=22"

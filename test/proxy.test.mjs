@@ -8,17 +8,12 @@
  *    而是驱动运行时那一份 `@deepseek-ai/dsh-http-proxy`（同一个模块实例），所以
  *    `proxyRouteFor()` 的答案必须与全局 dispatcher 一致 —— 否则 `web_fetch` 会悄悄直连。
  *
- * 测试用到的四个运行时包由本文件**自己**从 `app.asar` 里解到 `.test-runtime/`，
- * 不依赖任何开发脚本：
+ * 运行时由 `test/runtime.mjs` 从 npm 取（`npm test` 的 pretest），**不再从 `app.asar` 解包**：
+ * 这些包本来就发布在 npm 上，而且策略包版本与 DSH 版本一一对应。
  *
- *   .test-runtime/node_modules/@deepseek-ai/dsh/package.json   ← 解析锚点
- *   .test-runtime/node_modules/@deepseek-ai/dsh-http-proxy/    ← 策略模块（被测对象）
- *   .test-runtime/node_modules/@deepseek-ai/schemastery/       ← 构造 Config
- *   .test-runtime/node_modules/@deepseek-ai/cosmokit/          ← schemastery 的依赖
- *   .test-runtime/node_modules/undici/                         ← 传输
- *
- * 运行：node test/proxy.test.mjs
- * 环境：DSH_APP_ASAR 指定 app.asar；DSH_TEST_RUNTIME 直接指向一份已有的运行时（跳过解包）。
+ * 运行：npm test                       （先准备运行时，再跑本文件）
+ *       node test/proxy.test.mjs       （前提：运行时已就绪）
+ * 环境：DSH_TEST_RUNTIME 指向一份已有的运行时；DSH_PROXY_VERSION 选策略包版本。
  */
 
 import assert from "node:assert/strict";
@@ -30,141 +25,30 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 
 // ---- 0. 先清掉继承来的代理环境变量 ------------------------------------------
-// 这台机器上插件很可能正在运行，而它会把解析结果发布给**所有**子进程 —— 测试进程也会继承到，
+// 插件很可能正在这台机器上运行，而它会把解析结果发布给**所有**子进程 —— 测试进程也会继承到，
 // 于是"基线应该是直连"这类断言就会假失败。清在最前面，后面所有断言都相对这个干净基线。
 for (const variable of ["http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY", "NODE_USE_ENV_PROXY"]) {
 	delete process.env[variable];
 }
 
-// ---- 1. 准备运行时（原先由开发脚本承担，现已内联到这里）----
+// ---- 1. 测试运行时 ----------------------------------------------------------
 
 /**
- * 候选的 app.asar 位置。
+ * 运行时目录：`DSH_TEST_RUNTIME` 优先，否则用插件目录下的 `.test-runtime`。
  *
- * 不写死某台机器的安装路径：先看 `DSH_APP_ASAR`，再看几处常见的桌面版安装目录。
- * 一个都找不到时，下面会把试过的路径全列出来。
- *
- * @returns 候选路径列表。
+ * 这里只做检查 —— 准备运行时是 `test/runtime.mjs` 的事（它从 npm 取策略包和 schemastery）。
+ * 锚点 `<runtime>/node_modules/@deepseek-ai/dsh/package.json` 只是插件定位运行时用的路径，
+ * 测试本身不会 import dsh 这个包。
  */
-function candidateAsarPaths() {
-	const fromEnv = String(process.env.DSH_APP_ASAR ?? "").trim();
-	if (fromEnv !== "") return [fromEnv];
-	const roots = [process.env.LOCALAPPDATA === undefined ? "" : join(process.env.LOCALAPPDATA, "Programs"), process.env.ProgramFiles, process.env["ProgramFiles(x86)"]].filter(
-		(root) => typeof root === "string" && root !== ""
-	);
-	const directories = ["dsh", "DeepSeek Harness"];
-	const candidates = [];
-	for (const root of roots) for (const directory of directories) candidates.push(join(root, directory, "resources", "app.asar"));
-	return candidates;
-}
-
-/** 要解出来的条目（文件或目录前缀）；asar 里的路径以 `dsh/` 开头。 */
-const PACKAGES = [
-	"dsh/node_modules/@deepseek-ai/dsh/package.json",
-	"dsh/node_modules/@deepseek-ai/dsh-http-proxy",
-	"dsh/node_modules/@deepseek-ai/schemastery",
-	"dsh/node_modules/@deepseek-ai/cosmokit",
-	"dsh/node_modules/undici"
-];
-
-/** 解出来之后用来判断"已经准备过"的锚点。 */
-const ANCHOR = "node_modules/@deepseek-ai/dsh/package.json";
-
-/**
- * 读取 asar 的索引。
- *
- * 头部是 Chromium Pickle 的嵌套写法：`[4][头部缓冲长度][头部负载长度][字符串长度][JSON...]`，
- * 文件数据从 `8 + 头部缓冲长度` 开始，每个条目的 `offset` 相对那里。
- *
- * @param asarPath - app.asar 路径。
- * @returns `{ header, dataStart, fd }`；调用方负责关闭 fd。
- */
-function readIndex(asarPath) {
-	const fd = fs.openSync(asarPath, "r");
-	const head = Buffer.alloc(16);
-	fs.readSync(fd, head, 0, 16, 0);
-	const headerBufferSize = head.readUInt32LE(4);
-	const stringLength = head.readUInt32LE(12);
-	const json = Buffer.alloc(stringLength);
-	fs.readSync(fd, json, 0, stringLength, 16);
-	return { header: JSON.parse(json.toString("utf8")), dataStart: 8 + headerBufferSize, fd };
-}
-
-/**
- * 把索引铺平成条目列表。
- *
- * @param node - 索引里的一个目录节点。
- * @param prefix - 当前路径前缀。
- * @param out - 收集结果的数组。
- */
-function walk(node, prefix, out) {
-	for (const [name, entry] of Object.entries(node.files ?? {})) {
-		const entryPath = prefix === "" ? name : `${prefix}/${name}`;
-		if (entry.files) walk(entry, entryPath, out);
-		else out.push({ path: entryPath, size: entry.size ?? 0, offset: entry.offset, unpacked: entry.unpacked === true, link: entry.link });
-	}
-}
-
-/**
- * 把需要的包从 asar 解到目标目录，布局与运行时一致（去掉 asar 里的 `dsh/` 那层）。
- *
- * @param asarPath - app.asar 路径。
- * @param target - 解出到的目录。
- */
-function extractRuntime(asarPath, target) {
-	if (!fs.existsSync(asarPath)) {
-		console.error(`找不到 app.asar：${asarPath}\n请用 DSH_APP_ASAR 指定它的路径，或用 DSH_TEST_RUNTIME 直接指向一份已有的运行时。`);
-		process.exit(1);
-	}
-	const { header, dataStart, fd } = readIndex(asarPath);
-	const entries = [];
-	walk(header, "", entries);
-	const unpackedRoot = `${asarPath}.unpacked`;
-	let written = 0;
-	try {
-		for (const entry of entries) {
-			if (!PACKAGES.some((prefix) => entry.path === prefix || entry.path.startsWith(`${prefix}/`))) continue;
-			// link 条目是符号链接，内容由别处提供；照抄会把链接当文件写坏。
-			if (entry.link !== undefined) continue;
-			const relative = entry.path.startsWith("dsh/") ? entry.path.slice(4) : entry.path;
-			const destination = join(target, relative);
-			fs.mkdirSync(dirname(destination), { recursive: true });
-			const contents = entry.unpacked
-				? fs.readFileSync(join(unpackedRoot, entry.path))
-				: (() => {
-						const buffer = Buffer.alloc(entry.size);
-						fs.readSync(fd, buffer, 0, entry.size, dataStart + Number(entry.offset));
-						return buffer;
-					})();
-			fs.writeFileSync(destination, contents);
-			written++;
-		}
-	} finally {
-		fs.closeSync(fd);
-	}
-	console.log(`已从 app.asar 解出 ${written} 个文件到 ${target}`);
-}
-
-/** 运行时目录：显式指定优先，否则用插件目录下的 `.test-runtime`。 */
 const specifiedRuntime = String(process.env.DSH_TEST_RUNTIME ?? "").trim();
-const runtimeDir = specifiedRuntime !== "" ? resolve(specifiedRuntime) : resolve(here, "..", ".test-runtime");
+const runtimeDir = specifiedRuntime === "" ? resolve(here, "..", ".test-runtime") : resolve(specifiedRuntime);
+const runtimeAnchor = join(runtimeDir, "node_modules", "@deepseek-ai", "dsh", "package.json");
 
-if (fs.existsSync(join(runtimeDir, ANCHOR))) {
-	console.log(`测试运行时已就绪：${runtimeDir}`);
-} else if (specifiedRuntime === "") {
-	const candidates = candidateAsarPaths();
-	const asarPath = candidates.find((candidate) => fs.existsSync(candidate));
-	if (asarPath === undefined) {
-		console.error(`找不到 app.asar，试过：\n  ${candidates.join("\n  ")}\n用 DSH_APP_ASAR 指定它的路径，或用 DSH_TEST_RUNTIME 直接指向一份已有的运行时。`);
-		process.exit(1);
-	}
-	extractRuntime(asarPath, runtimeDir);
-} else {
-	// 显式指定了 DSH_TEST_RUNTIME 就不再解包（那是调用方自己的运行时），但指到一份不完整的
-	// 目录上必须当场说清楚 —— 否则下面只会抛一个看不出所以然的 MODULE_NOT_FOUND。
-	console.error(`DSH_TEST_RUNTIME 指向的目录里没有运行时锚点：${join(runtimeDir, ANCHOR)}\n请指向一份完整的运行时目录，或去掉 DSH_TEST_RUNTIME 让测试自己从 app.asar 解出来。`);
+if (!fs.existsSync(runtimeAnchor)) {
+	console.error(`没有可用的测试运行时：${runtimeAnchor}\n先跑 \`npm test\`（pretest 会自动准备），或设置 DSH_TEST_RUNTIME 指向一份已有的运行时。`);
 	process.exit(1);
 }
+console.log(`测试运行时已就绪：${runtimeDir}`);
 
 // 插件在模块加载期就从进程参数里找运行时锚点（桌面宿主就是这么传的），必须在 import 之前设好。
 process.argv[2] = runtimeDir;
