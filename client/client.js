@@ -49,7 +49,7 @@ window.__ModuleLoader__.load({
 
 			address: '代理地址',
 			addressHelp:
-				'例如 http://127.0.0.1:7890。SOCKS 暂不支持：Harness 的联网抓取（web_fetch）只能经由 http/https 代理，SOCKS 覆盖不到它。',
+				'例如 http://127.0.0.1:7890。只接受 http:// 或 https:// 地址；SOCKS 不支持，填了不会生效（请求会直连）。',
 
 			bypass: '直连名单（简单分流）',
 			bypassHelp:
@@ -103,7 +103,7 @@ window.__ModuleLoader__.load({
 
 			address: 'Proxy address',
 			addressHelp:
-				'For example http://127.0.0.1:7890. SOCKS is not supported yet: the Harness web fetch can only go through an http/https proxy, so SOCKS cannot cover it.',
+				'For example http://127.0.0.1:7890. Only http:// and https:// addresses are accepted; SOCKS is not supported and has no effect (those requests connect directly).',
 
 			bypass: 'Direct list (simple splitting)',
 			bypassHelp:

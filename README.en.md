@@ -51,7 +51,7 @@ The plugin drives undici's **global dispatcher**, so what it covers is exactly t
 
 ## Known limitations
 
-- **SOCKS is not supported**: the policy only accepts `http:` / `https:`; entering one is explicitly rejected with the reason.
+- **SOCKS is not supported**: only `http://` / `https://` addresses are accepted. A `socks5://` address has no effect — those requests connect directly instead of through the proxy. Use the HTTP port your proxy app also offers (the mixed port usually is HTTP).
 - **The system proxy** is desktop only (disabled on the web build) and is read only while it is selected; after changing the system settings, click "Detect again". PAC is not parsed.
 - **The system bypass list is ignored wholesale**: wildcard forms like `127.*`, `<local>` are not supported by this Harness's matcher; loopback addresses are forced direct anyway.
 - **The direct list does not support CIDR** (`10.0.0.0/8` and the like are dropped, with a notice).

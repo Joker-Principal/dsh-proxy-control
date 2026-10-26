@@ -308,14 +308,16 @@ await test("http:// 与 https:// 被接受，并给出协议类型", () => {
 	assert.equal(inspectProxyUrl("https://proxy.example:8443").type, "https");
 	assert.equal(inspectProxyUrl("http://user:pass@127.0.0.1:7890").hasCredentials, true);
 });
-await test("SOCKS 被拒绝，并说明原因是联网抓取覆盖不到", () => {
-	// 这不是"非法"，而是"这个 Harness 用不了"：web_fetch 未走代理时自己解析地址，
-	// SOCKS 覆盖不到它 —— 报出笼统的"非法"会让用户改错方向。
+await test("SOCKS 被拒绝，并说清后果（直连）与替代做法（HTTP 端口）", () => {
+	// 用户要知道两件事：填了会怎样（不生效、请求直连），以及该怎么改（换成 HTTP 端口）。
+	// 只说"非法"会让人以为地址写错了；把 web_fetch 拉进来则是把特例当成了原因。
 	for (const value of ["socks5://127.0.0.1:1080", "socks://127.0.0.1:1080", "socks5h://127.0.0.1:1080"]) {
 		const inspected = inspectProxyUrl(value);
 		assert.equal(inspected.ok, false, `${value} 不该被接受`);
 		assert.equal(inspected.socks, true);
-		assert.match(inspected.reason, /web_fetch/, "理由必须点出联网抓取");
+		assert.match(inspected.reason, /只接受 http/, "理由要点出只接受 http(s) 地址");
+		assert.match(inspected.reason, /直连/, "理由要说清后果是直连");
+		assert.doesNotMatch(inspected.reason, /web_fetch/, "SOCKS 对所有流量都不支持，不是 web_fetch 专属");
 	}
 });
 await test("缺协议与空值分别给不同原因", () => {
@@ -703,7 +705,7 @@ await test("配置就是直连时，自测如实报直连 —— 直连也是一
 await test("配置被策略拒绝（SOCKS）时，状态与自测都反映实际生效的直连", async () => {
 	const configured = await call(route("/proxy-control/config"), { method: "POST", body: { mode: "manual", proxy: "socks5://127.0.0.1:1080", noProxy: "" } });
 	// 拒绝的原因在配置那一侧如实给出，被拒的代理不该生效。
-	assert.match(configured.body.effective.source, /web_fetch/);
+	assert.match(configured.body.effective.source, /只接受 http/);
 	assert.equal(configured.body.effective.installed, "", "被拒的代理不该生效");
 	await waitFor("策略回到直连", () => policy.proxyRouteFor(TARGET).proxied === false);
 	const response = await call(route("/proxy-control/test"), { method: "POST", body: { testUrl: TARGET.href } });
