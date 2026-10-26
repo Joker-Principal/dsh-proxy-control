@@ -42,7 +42,7 @@ That is also why this plugin can express "how DSH as a whole goes out" but not "
 
 ## DSH's network requests
 
-This plugin drives the **global dispatcher** of undici inside DSH's Node, so what it covers is exactly the traffic that goes through the global `fetch`. Anything that creates its own `Agent`, uses WebSocket, or lives in another process is out of reach. The table below was checked against the DSH source of `dsh-v0.2.1-rc.3`:
+This plugin changes the **global dispatcher** of undici, the HTTP client bundled with DSH's Node — every `fetch` in the process goes through it. So what it covers is exactly the traffic that goes through the global `fetch`. Anything that creates its own `Agent`, uses WebSocket, or lives in another process is out of reach. The table below was checked against the DSH source of `dsh-v0.2.1-rc.3`:
 
 | Traffic | How it is actually sent | Through the proxy |
 |---|---|---|
@@ -57,12 +57,11 @@ This plugin drives the **global dispatcher** of undici inside DSH's Node, so wha
 | HMR and browser connection | WebSocket | ❌ DSH does not proxy it |
 | Electron itself (auto-update, sign-in) | another process | ❌ |
 
-### How `web_fetch` actually works
+`web_fetch` is the one row that may either use the proxy or build its own connection:
 
-`web_fetch` is a tool the model uses directly, and its behaviour is what users notice most, so it gets its own explanation:
+Looking something up in a conversation usually takes two steps. **Search** goes to DeepSeek's servers (`web_search`) and comes back with titles, snippets and URLs — not page content. **Fetching** is what the model does with the chosen URL (`web_fetch`), and it runs **on this machine** and brings back the content. Only the second step is affected by the proxy:
 
-- **The request comes from this machine**: DSH fetches the page locally, not through DeepSeek's servers — which is why the proxy and the direct list apply to it.
-- **DSH decides the route**: when the route says "proxy", the request goes to the proxy and **the proxy also resolves the hostname**; when it says "direct", DSH resolves DNS itself and pins the resolved address to that one connection (so the answer cannot be swapped mid-connection).
+- **DSH decides how the fetch goes**: when the route says "proxy", the request goes to the proxy and **the proxy also resolves the hostname**; when it says "direct", DSH resolves DNS itself and pins the resolved address to that one connection (so the answer cannot be swapped mid-connection).
 - **http/https only, and redirects are followed same-origin only**, up to 5 hops. A redirect to another host (short links, sign-in jumps) is not followed automatically — the result comes back so the model can decide whether to fetch the new URL, and that fetch is routed again.
 - **The model receives Markdown**, not raw HTML; an over-long page is truncated and flagged.
 - **The User-Agent is `deepseek-harness/0.0.1`**, explicitly not a browser disguise, so some sites answer 403 or a captcha — that has nothing to do with the proxy and another proxy will not change it.
