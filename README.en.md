@@ -8,7 +8,7 @@ English ｜ [中文](README.md)
 
 - **Three sources**: built-in (the DSH launch environment) / system (the Windows proxy settings) / manual — pick one.
 - **Effective immediately**: switching the source, changing the address or the direct list applies to the next request.
-- **Honest reporting**: shows how traffic will *actually* be routed right now and which policy layer is in effect, not "what the plugin installed".
+- **Honest reporting**: shows how traffic will *actually* be routed right now and which layer's setting is in effect, not "what this plugin installed".
 - **Self-test** goes through the real call path; direct is a valid result too.
 - **Splitting** is expressed with the direct list.
 
@@ -30,35 +30,50 @@ The panel lives under **Settings → Proxy**. Pick one of the three sources — 
 
 - Hand-typed fields **save on blur**, or on Enter; there is no save button.
 - The three icon buttons (re-read / detect again / test) are described in their hover tips.
-- **Test** goes through the Harness's own call path (global `fetch`), so it answers "what will happen once this configuration is in effect".
+- **Test** goes through DSH's own call path (global `fetch`), so it answers "what will happen once this configuration is in effect".
 
 ## DSH's network requests
 
-The plugin drives undici's **global dispatcher**, so what it covers is exactly the traffic that goes through the global `fetch`. Anything that creates its own `Agent`, uses WebSocket, or lives in another process is out of reach. The table below was checked against the source of `dsh-v0.2.1-rc.3`:
+This plugin drives undici's **global dispatcher**, so what it covers is exactly the traffic that goes through the global `fetch`. Anything that creates its own `Agent`, uses WebSocket, or lives in another process is out of reach. The table below was checked against the DSH source of `dsh-v0.2.1-rc.3`:
 
 | Traffic | How it is actually sent | Through the proxy |
 |---|---|---|
 | LLM chat | global `fetch` | ✅ |
 | Web search | global `fetch` | ✅ |
-| `web_fetch` | uses the dispatcher the policy hands back when the route says "proxy"; builds its own Agent when the route says "direct" | ✅ (when proxied) |
+| `web_fetch` | uses the dispatcher DSH hands back when the route says "proxy"; builds its own Agent when the route says "direct" | ✅ (when proxied) |
 | Account and quota | global `fetch` | ✅ |
 | Speech to text (experimental) | global `fetch` | ✅ |
 | Subprocesses (bash / pwsh / git / pnpm / curl…) | inherit `HTTP(S)_PROXY` and `NODE_USE_ENV_PROXY=1` | ✅ |
 | Telemetry (OTEL) | `node:https` with its own Agent | ❌ bypasses the global dispatcher |
 | Web UI, GitHub webhook | inbound | n/a |
-| HMR and browser connection | WebSocket | ❌ not proxied upstream |
+| HMR and browser connection | WebSocket | ❌ DSH does not proxy it |
 | Electron itself (auto-update, sign-in) | another process | ❌ |
+
+### Effect on other plugins
+
+The proxy is **process-wide**: the DSH host has a single global dispatcher, and that is what this plugin changes. So:
+
+- **Other host plugins**: they send requests through the global `fetch`, so this plugin's setting applies to them **as well** — you cannot configure a proxy for one plugin only.
+- **Plugins with their own dispatcher / Agent**: they bypass the global dispatcher and are unaffected.
+- **Client-side (in-browser) plugins**: their requests go through the browser, not through this host setting.
+- **Subprocesses spawned by plugins**: they inherit the published environment variables and follow along.
+
+That is also why this plugin can express "how DSH as a whole goes out" but not "how one plugin goes out".
 
 ## Known limitations
 
-- **SOCKS proxies**: DSH itself only accepts `http://` / `https://` proxy addresses, so a `socks5://` address has no effect — those requests connect directly instead of through the proxy. Use the HTTP port your proxy app also offers (the mixed port usually is HTTP).
-- **The system proxy** is desktop only (disabled on the web build) and is read only while it is selected; after changing the system settings, click "Detect again". PAC is not parsed.
-- **The system bypass list is ignored wholesale**: wildcard forms like `127.*`, `<local>` are not supported by this Harness's matcher; loopback addresses are forced direct anyway.
-- **The direct list does not support CIDR** (`10.0.0.0/8` and the like are dropped, with a notice).
-- **No per-category switches**: LLM chat and web search hit the same URL and cannot be told apart at the transport layer; finer rules are left to the proxy app.
-- **Custom CA**: a proxy doing TLS interception requires `NODE_EXTRA_CA_CERTS` set before launch.
-- The settings routes accept loopback requests only, and validate `Host` and the request body shape.
-- Subprocesses follow the policy; but when `.env` also configures a proxy, subprocesses follow the `.env` value.
+Each entry says where the limitation comes from:
+
+- **SOCKS proxies**: DSH itself only accepts `http://` / `https://` proxy addresses, so a `socks5://` address has no effect — those requests connect directly instead of through the proxy. Use the HTTP port your proxy app also offers (the mixed port usually is HTTP). (source: DSH)
+- **The system proxy is desktop only**: it reads the Windows settings of the machine **running DSH**; the web build may be reading another machine's, and it invites the assumption that it means the browser's, so this plugin disables it there. (source: this plugin's trade-off)
+- **The system proxy needs a manual refresh**: it is read only while selected; after changing the system settings, click "Detect again". (source: this plugin's trade-off)
+- **PAC is not parsed**: DSH routes by address only and has no PAC capability; a PAC script in the system settings is treated as a direct connection. (source: DSH)
+- **The system bypass list is ignored wholesale**: DSH's direct matcher compares hostname suffixes only and does not support wildcard forms like `127.*`, `<local>`; loopback addresses are forced direct anyway. (source: DSH)
+- **The direct list does not support CIDR**: same reason — DSH's matcher has no notion of network ranges. (source: DSH)
+- **No per-category switches**: DSH sends LLM chat and web search to the same URL, so they cannot be told apart at the transport layer; finer rules are left to the proxy app. (source: DSH's request shape)
+- **Custom CA is up to you**: a proxy doing TLS interception needs `NODE_EXTRA_CA_CERTS`, which is a Node mechanism; this plugin does not set it. (source: Node)
+- **The settings routes accept loopback requests only**: that is a safety boundary this plugin adds (it also validates `Host` and the request body shape), not a DSH requirement. (source: this plugin)
+- **A proxy in `.env` wins**: DSH passes the user's own environment values to subprocesses verbatim, so subprocesses follow `.env` and diverge from this plugin's setting; the panel and the logs point that out. (source: DSH)
 
 ## Troubleshooting
 

@@ -22,11 +22,11 @@ window.__ModuleLoader__.load({
 
 		const zh = {
 			title: '代理',
-			intro: '让 Harness 的出站请求经由你指定的代理。改动立即生效，无需重启。',
+			intro: '让 DSH 的出站请求经由你指定的代理。改动立即生效，无需重启。',
 
 			mode: '代理来源',
 			modeHelp:
-				'「内置」= 插件不干预，路由由 DSH 决定（启动前导出的变量，或 $DSH_HOME/.env）\n「系统」读 Windows 的代理设置\n「手动」用你自己填的地址。',
+				'「内置」= 本插件不干预，路由由 DSH 决定（启动前导出的变量，或 $DSH_HOME/.env）\n「系统」读 Windows 的代理设置\n「手动」用你自己填的地址。',
 			modeBuiltin: '内置',
 			modeSystem: '系统',
 			modeManual: '手动',
@@ -41,9 +41,9 @@ window.__ModuleLoader__.load({
 
 			system: '系统代理',
 			systemHelp:
-				'支持 host:port 与 http=…;https=… 两种写法\n没有打开或没配地址就是直连，这也是有效状态。\n不解析 PAC，以及系统 bypass 列表里的通配写法（127.*、<local>）本 Harness 不支持，会被整份忽略。',
+				'支持 host:port 与 http=…;https=… 两种写法\n没有打开或没配地址就是直连，这也是有效状态。\n不解析 PAC，以及系统 bypass 列表里的通配写法（127.*、<local>）DSH 不支持，会被整份忽略。',
 			systemRefresh: '重新探测',
-			systemPac: 'PAC 脚本（本 Harness 不解析）',
+			systemPac: 'PAC 脚本（DSH 不解析）',
 			systemWebOnly: '这一项只在桌面版提供：它读的是运行 dsh 那台机器的 Windows 设置，Web 端不提供。',
 			systemWindowsOnly: '这一项只在 Windows 上有：它读的是 Windows 的 Internet Settings。',
 
@@ -57,7 +57,7 @@ window.__ModuleLoader__.load({
 
 			testUrl: '自测地址',
 			testUrlHelp:
-				'自测走的是 Harness 自己的调用路径（全局 fetch，也就是 LLM 请求、搜索、MCP 用的那条），所以它回答的是"你的配置生效后会怎样"：会经哪个代理、或者直连，以及实际通不通。',
+				'自测走的是 DSH 自己的调用路径（全局 fetch，也就是 LLM 请求和搜索用的那条），所以它回答的是"你的配置生效后会怎样"：会经哪个代理、或者直连，以及实际通不通。',
 
 			layerPlugin: '本插件的配置',
 			layerLaunch: '启动环境（.env 或已导出的变量）',
@@ -76,11 +76,11 @@ window.__ModuleLoader__.load({
 
 		const en = {
 			title: 'Proxy',
-			intro: "Route the Harness's outbound requests through a proxy you choose. Changes apply immediately, no restart.",
+			intro: "Route DSH's outbound requests through a proxy you choose. Changes apply immediately, no restart.",
 
 			mode: 'Proxy source',
 			modeHelp:
-				'"Built-in" = the plugin stays out of it, routing is up to DSH (variables exported before launch, or $DSH_HOME/.env)\n"System" reads the Windows proxy settings\n"Manual" uses the address you enter.',
+				'"Built-in" = this plugin stays out of it, routing is up to DSH (variables exported before launch, or $DSH_HOME/.env)\n"System" reads the Windows proxy settings\n"Manual" uses the address you enter.',
 			modeBuiltin: 'Built-in',
 			modeSystem: 'System',
 			modeManual: 'Manual',
@@ -95,9 +95,9 @@ window.__ModuleLoader__.load({
 
 			system: 'System proxy',
 			systemHelp:
-				'Accepts both host:port and http=…;https=… forms\nBeing off, or having no address configured, means direct — also a valid state.\nPAC is not parsed, and wildcard entries in the system bypass list (127.*, <local>) are not supported by this Harness — the list is dropped wholesale.',
+				'Accepts both host:port and http=…;https=… forms\nBeing off, or having no address configured, means direct — also a valid state.\nPAC is not parsed, and wildcard entries in the system bypass list (127.*, <local>) are not supported by DSH — the list is dropped wholesale.',
 			systemRefresh: 'Detect again',
-			systemPac: 'PAC script (this Harness does not parse it)',
+			systemPac: 'PAC script (DSH does not parse it)',
 			systemWebOnly: 'This one is desktop-only: it reads the Windows settings of the machine running dsh, and the web build does not offer it.',
 			systemWindowsOnly: 'This one exists on Windows only: it reads the Windows Internet Settings.',
 
@@ -111,7 +111,7 @@ window.__ModuleLoader__.load({
 
 			testUrl: 'Self-test address',
 			testUrlHelp:
-				'The self-test goes through the Harness\'s own call path (global fetch — the one LLM requests, search and MCP use), so it answers "what will my configuration do": which proxy it routes through, or direct, and whether it actually works.',
+				'The self-test goes through the DSH\'s own call path (global fetch — the one LLM requests, search and MCP use), so it answers "what will my configuration do": which proxy it routes through, or direct, and whether it actually works.',
 
 			layerPlugin: "this plugin's configuration",
 			layerLaunch: 'the launch environment (.env or exported variables)',
