@@ -49,7 +49,7 @@ window.__ModuleLoader__.load({
 
 			address: '代理地址',
 			addressHelp:
-				'例如 http://127.0.0.1:7890。只接受 http:// 或 https:// 地址；SOCKS 不支持，填了不会生效（请求会直连）。',
+				'例如 http://127.0.0.1:7890。注意 DSH 本身只接受 http:// 或 https:// 代理地址，SOCKS 填了不会生效（请求会直连）。',
 
 			bypass: '直连名单（简单分流）',
 			bypassHelp:
@@ -103,7 +103,7 @@ window.__ModuleLoader__.load({
 
 			address: 'Proxy address',
 			addressHelp:
-				'For example http://127.0.0.1:7890. Only http:// and https:// addresses are accepted; SOCKS is not supported and has no effect (those requests connect directly).',
+				'For example http://127.0.0.1:7890. Note that DSH itself only accepts http:// and https:// proxy addresses; a SOCKS address has no effect (those requests connect directly).',
 
 			bypass: 'Direct list (simple splitting)',
 			bypassHelp:

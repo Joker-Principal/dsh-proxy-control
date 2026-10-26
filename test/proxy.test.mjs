@@ -315,6 +315,7 @@ await test("SOCKS 被拒绝，并说清后果（直连）与替代做法（HTTP 
 		const inspected = inspectProxyUrl(value);
 		assert.equal(inspected.ok, false, `${value} 不该被接受`);
 		assert.equal(inspected.socks, true);
+		assert.match(inspected.reason, /DSH/, "理由要点明这是 DSH 自身的限制，而不是插件的设置问题");
 		assert.match(inspected.reason, /只接受 http/, "理由要点出只接受 http(s) 地址");
 		assert.match(inspected.reason, /直连/, "理由要说清后果是直连");
 		assert.doesNotMatch(inspected.reason, /web_fetch/, "SOCKS 对所有流量都不支持，不是 web_fetch 专属");
