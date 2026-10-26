@@ -1,0 +1,63 @@
+name: publish
+
+# 版本号变了就自动发到 npm；没变就跳过（不会把每次推送都变成一次发布）。
+#
+# 发布线程：
+#   1. 改代码 → `npm version patch`（或 minor/major）→ `git push`
+#   2. 这个 workflow 发现 package.json 里的版本在 npm 上还不存在 → `npm publish`
+#   3. 版本已经发过 → 打一行 notice 就结束，不会报红
+#
+# 需要一次性准备：仓库 secret `NPM_TOKEN`（npm 的 Automation token，见提交说明）。
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  # 同时只允许一个发布任务；不取消正在跑的（取消可能留下半发布状态）。
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # provenance（npm 的可验证来源声明）需要 OIDC token；不需要就删掉这段和 --provenance。
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      - name: 判断这个版本是否已发布
+        id: check
+        run: |
+          name=$(node -p "require('./package.json').name")
+          version=$(node -p "require('./package.json').version")
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if npm view "$name@$version" version >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 已经发布过，跳过
+        if: steps.check.outputs.exists == 'true'
+        run: echo "::notice::${{ steps.check.outputs.name }}@${{ steps.check.outputs.version }} 已在 npm 上，跳过发布（改版本号才会发）"
+
+      - name: 发布到 npm
+        if: steps.check.outputs.exists == 'false'
+        run: npm publish --access public --provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      # 发布完把实际内容打成摘要写进日志，方便回头核对"到底传了什么"。
+      - name: 记录本次打出的文件清单
+        if: steps.check.outputs.exists == 'false'
+        run: npm pack --dry-run
