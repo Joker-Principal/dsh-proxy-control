@@ -452,6 +452,13 @@ await test("桌面版：系统代理可读（这里用假注册表输出）", as
 		const detection = await readWindowsSystemProxy({
 			run: async () => "    ProxyEnable    REG_DWORD    0x1\r\n    ProxyServer    REG_SZ    127.0.0.1:7890\r\n"
 		});
+		if (process.platform !== "win32") {
+			// 注册表只有 Windows 有；CI 跑在 Linux 上，这里要断言的是"如实回答没有这个概念"，
+			// 而不是把 Windows 才能通过的行为当成平台无关的。
+			assert.equal(detection.supported, false);
+			assert.match(String(detection.reason), /Windows/);
+			return;
+		}
 		assert.equal(detection.supported, true, "Windows 桌面版应当能读");
 		assert.equal(detection.enable, true);
 		assert.equal(detection.server, "127.0.0.1:7890");

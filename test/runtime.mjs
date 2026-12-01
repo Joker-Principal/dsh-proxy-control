@@ -33,6 +33,12 @@ const SCHEMA_PACKAGE = "@deepseek-ai/schemastery";
 /** 策略包的 peer，必须与它同版本；缺了就 import 不起来。 */
 const CORDIS_PACKAGE = "@deepseek-ai/cordis";
 
+/** npm 可执行文件（Windows 上是 `.cmd`，直接 spawn 会 EINVAL，见 {@link npmInvocation}）。 */
+const npm = process.platform === "win32" ? "npm.cmd" : "npm";
+
+/** 代理环境变量：本插件会把它们发布给子进程，npm 也会跟着走。 */
+const PROXY_VARIABLES = ["http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"];
+
 const here = dirname(fileURLToPath(import.meta.url));
 const force = process.argv.includes("--force");
 const specified = String(process.env.DSH_TEST_RUNTIME ?? "").trim();
@@ -40,15 +46,50 @@ const runtimeDir = specified === "" ? resolve(here, "..", ".test-runtime") : res
 const anchor = join(runtimeDir, "node_modules", "@deepseek-ai", "dsh", "package.json");
 
 /**
+ * 跑 npm 用的命令。
+ *
+ * Windows 上 `npm` 是 `.cmd`，`spawnSync` 直接调用会 `EINVAL`（不带 shell 时 Node 不执行
+ * 批处理），而 `shell: true` 又会触发 Node 的弃用警告。npm 的生命周期脚本里
+ * `npm_execpath` 指向 `npm-cli.js`，直接用它跑最干净；拿不到时才回落到 shell。
+ *
+ * @returns 可执行文件、前置参数与是否走 shell。
+ */
+function npmInvocation() {
+	const cli = process.env.npm_execpath;
+	if (typeof cli === "string" && /\.(?:js|cjs|mjs)$/.test(cli)) return { file: process.execPath, prefix: [cli], shell: false };
+	return { file: npm, prefix: [], shell: process.platform === "win32" };
+}
+
+/**
  * 跑 npm。
  *
  * @param args - 参数列表。
+ * @param env - 环境变量。
  * @returns 是否成功。
  */
-function runNpm(args) {
-	const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-	const result = spawnSync(npm, args, { cwd: runtimeDir, stdio: "inherit" });
+function runNpm(args, env = process.env) {
+	const call = npmInvocation();
+	const result = spawnSync(call.file, [...call.prefix, ...args], { cwd: runtimeDir, stdio: "inherit", env, shell: call.shell });
 	return result.status === 0;
+}
+
+/**
+ * 去掉代理变量的环境副本。
+ *
+ * 本插件会把解析出的代理发布给子进程，于是 `npm` 也会走它；那条代理若是死的（或不允许
+ * 访问 registry），安装就会失败。失败后拿这份环境再试一次，比让人去猜"为什么装不上"好。
+ *
+ * @returns 环境变量对象。
+ */
+function withoutProxyEnv() {
+	const env = { ...process.env };
+	for (const name of PROXY_VARIABLES) delete env[name];
+	return env;
+}
+
+/** @returns 当前环境里是否带着代理变量。 */
+function hasProxyEnv() {
+	return PROXY_VARIABLES.some((name) => (process.env[name] ?? "") !== "");
 }
 
 /**
@@ -59,8 +100,11 @@ function runNpm(args) {
  * @returns 解析后的值，读不到时为 undefined。
  */
 function npmView(spec, field) {
-	const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-	const result = spawnSync(npm, ["view", spec, field, "--json"], { encoding: "utf8" });
+	const call = npmInvocation();
+	const args = [...call.prefix, "view", spec, field, "--json"];
+	const options = { encoding: "utf8", shell: call.shell };
+	let result = spawnSync(call.file, args, options);
+	if (result.status !== 0 && hasProxyEnv()) result = spawnSync(call.file, args, { ...options, env: withoutProxyEnv() });
 	if (result.status !== 0 || typeof result.stdout !== "string" || result.stdout.trim() === "") return undefined;
 	try {
 		return JSON.parse(result.stdout);
@@ -124,7 +168,12 @@ const specs = [`${PROXY_PACKAGE}@${version}`];
 if (!companions.some((spec) => spec.startsWith(`${SCHEMA_PACKAGE}@`))) specs.push(SCHEMA_PACKAGE);
 specs.push(...companions);
 
-const installed = runNpm(["install", "--no-save", "--no-audit", "--no-fund", ...specs]);
+const installArgs = ["install", "--no-save", "--no-audit", "--no-fund", ...specs];
+let installed = runNpm(installArgs);
+if (!installed && hasProxyEnv()) {
+	console.log("安装失败；去掉继承的代理变量再试一次（本插件会把代理发布给子进程）…");
+	installed = runNpm(installArgs, withoutProxyEnv());
+}
 if (!installed) {
 	console.error("npm install 失败 —— 检查网络，或用 DSH_TEST_RUNTIME 指向一份已有的运行时。");
 	process.exit(1);
