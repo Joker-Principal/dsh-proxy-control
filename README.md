@@ -14,7 +14,7 @@
 
 ## 安装
 
-需要 DSH 0.2 系列与 Node.js 22+。
+需要 DSH 0.2 系列。本插件不额外挑 Node 版本；CLI / Web 版按 DSH 自己的要求（0.2.3 起要求 Node.js 24.22.3+ 或 26.13.1+），桌面版自带运行时。
 
 ```sh
 dsh plugin --profile desktop add "/绝对路径/dsh-proxy-control"
@@ -42,30 +42,32 @@ dsh plugin --profile desktop add "/绝对路径/dsh-proxy-control"
 
 ## DSH 的网络请求
 
-本插件改的是 DSH 里 Node 的 HTTP 客户端（undici）的**全局 dispatcher** —— 进程内所有 `fetch` 请求都经过它。所以能覆盖的正是"走全局 `fetch` 的那些"；自己 `new Agent` 的、WebSocket、以及另一个进程的网络栈都碰不到。下表对着 DSH 源码（`dsh-v0.2.1-rc.3`）逐个核对过：
+本插件改的是 DSH 里 Node 的 HTTP 客户端（undici）的**全局 dispatcher** —— 进程内所有 `fetch` 请求都经过它。所以能覆盖的正是"走全局 `fetch` 的那些"；自己 `new Agent` 的、WebSocket、以及另一个进程的网络栈都碰不到。下表对着已安装的 0.2.3-alpha.2 逐个包核对过：
 
 | 流量 | 实际怎么发出 | 能否经由代理 |
 |---|---|---|
 | LLM 对话 | 全局 `fetch` | ✅ |
-| Web 搜索 | 全局 `fetch` | ✅ |
-| 联网抓取 `web_fetch` | 判"走代理"时用 DSH 交回的 dispatcher，判"直连"时自建 Agent | ✅（走代理时） |
+| Web 搜索 | 全局 `fetch`；两种提供方都不返回正文，只给标题、摘要与 URL | ✅ |
+| 联网抓取 `web_fetch` | 本地抓取走全局 `fetch`；切到 DeepSeek Fetch API 时由 DeepSeek 服务端抓 | ✅（本地）；服务端模式只代理这次 API 调用 |
+| MCP 远程服务 | 全局 `fetch`（stdio 型 MCP 是子进程） | ✅ |
+| 插件市场、插件详情、上游技能下载 | 全局 `fetch` | ✅ |
 | 账号与配额 | 全局 `fetch` | ✅ |
 | 语音转文字（实验） | 全局 `fetch` | ✅ |
-| 子进程（bash / pwsh / git / pnpm / curl…） | 继承 `HTTP(S)_PROXY` 与 `NODE_USE_ENV_PROXY=1` | ✅ |
-| 遥测（OTEL） | `node:https` + 自带 Agent | ❌ 不过全局 dispatcher |
-| Web 界面、GitHub webhook | 入站 | 不适用 |
-| HMR 与浏览器连接 | WebSocket | ❌ DSH 不走代理 |
+| 翻译（实验） | 全局 `fetch` | ✅ |
+| 子进程（bash / pwsh / git / pnpm / gh / curl…） | 继承 `HTTP(S)_PROXY` 与 `NODE_USE_ENV_PROXY=1` | ✅ |
+| 遥测（OTEL：产品事件与会话日志） | `node:https` + 自带 Agent | ❌ 不过全局 dispatcher |
+| Web 界面、GitHub webhook、ACP | 入站 | 不适用 |
+| HMR、浏览器连接、LiveShare 中继 | WebSocket | ❌ DSH 不走代理 |
 | Electron 自身（自动更新、登录页） | 另一个进程 | ❌ |
 
-`web_fetch` 是上表里唯一既可能走代理、又可能自己建连接的一条，展开说：
+`web_fetch` 有两种提供方，代理只对第一种有意义：
 
-对话里一次"联网查资料"通常是两步。**检索**交给 DeepSeek 服务端（`web_search`），拿回来的是标题、摘要和 URL，不是网页正文；**抓取**才是模型对选中的 URL 发起的动作（`web_fetch`），它在**本机**执行、拿回正文。会受代理影响的只有第二步：
+对话里一次"联网查资料"通常是两步。**检索**交给 DeepSeek 服务端（`web_search`），拿回来的是标题、摘要和 URL，不是网页正文；**抓取**才是模型对选中的 URL 发起的动作（`web_fetch`），它有两种实现：
 
-- **抓取的走法由 DSH 判定**：判"走代理"时请求交给代理，**域名也交给代理解析**；判"直连"时 DSH 自己解析 DNS，并把解析到的地址固定在这一条连接上（防止解析结果中途被换掉）。
-- **只抓 http/https，跳转只跟同源**，最多 5 跳。跳到别的域名（短链、登录跳转）不会被自动跟随，而是把结果交回，让模型决定要不要再抓一次 —— 再抓时会重新判定一次路由。
-- **交给模型的是 Markdown**，不是原始 HTML；太长会截断并标注。
-- **User-Agent 是 `deepseek-harness/0.0.1`**，明确不伪装成浏览器，有些站点因此返回 403 或验证码 —— 这与代理无关，换代理也一样。
-- 默认 **30 秒超时**；超时或被拒绝时，结果里带着失败原因。
+- **本地抓取（出厂默认）**：DSH 在本机抓、转成 Markdown，走全局 `fetch` —— 代理与直连名单对它生效。只抓 http/https；跳转只跟同源，最多 5 跳；默认 30 秒超时；User-Agent 是 `deepseek-harness/0.0.1`，不伪装成浏览器，有些站点因此返回 403 或验证码，这与代理无关。
+- **DeepSeek Fetch API**：把 URL 发给 DeepSeek，页面由服务端抓回 Markdown。这一次调用照样走全局 `fetch`、照样被代理，但目标站点不是你访问的；它直接拒绝重定向，结果只报请求 URL 与 200。
+
+在 **设置 → 插件 →「网页搜索与获取」** 的「网页获取提供方」里切换。交给模型的是 Markdown，太长会截断并标注；超时或被拒绝时，结果里带着失败原因。
 
 ## 已知限制
 
@@ -75,9 +77,9 @@ dsh plugin --profile desktop add "/绝对路径/dsh-proxy-control"
 - **不解析 PAC**：DSH 只按地址走代理，没有 PAC 能力；系统里配的是 PAC 脚本时按直连处理。
 - **系统 bypass 列表被整份忽略**：DSH 的直连匹配器只做主机名后缀比较，`127.*`、`<local>` 这类通配写法它不支持；回环地址本来就被强制直连。
 - **直连名单不支持 CIDR**：同上，DSH 的匹配器没有网段概念。
-- **没有按类别开关**：DSH 的 LLM 对话与 web 搜索打的是同一个 URL，传输层分不开；更细的规则交给代理软件。
+- **没有按类别开关**：DSH 的 LLM 对话与 web 搜索都走 DeepSeek 的接口（端点随搜索提供方与模型路由而定），传输层无法按用途区分；更细的规则交给代理软件。
 - **自定义 CA 要自己设**：Node 做 TLS 拦截的代理需要 `NODE_EXTRA_CA_CERTS`，这是 Node 的机制，本插件不代设。
-- **设置页只接受本机请求**：这是本插件加的安全边界（并校验 `Host` 与请求体形态）。
+- **设置页路由要求认证**：从 DSH 0.2.2-rc.2 起 `webServer` 路由默认要求认证，本插件没有声明匿名；此外本插件自己还校验回环地址、`Host` 与请求体形态。
 - **`.env` 里的代理优先**：DSH 把用户写在环境里的那份原样传给子进程，所以子进程跟随 `.env`，与本插件的设置分叉；界面与日志会提示这一点。
 
 ## 排错
@@ -87,6 +89,8 @@ dsh plugin --profile desktop add "/绝对路径/dsh-proxy-control"
 ```powershell
 $env:HTTPS_PROXY; $env:NODE_USE_ENV_PROXY
 ```
+
+本插件的四个路由要求认证，命令行直接请求会得到 401 —— 它们只给界面用，排查请看设置页。
 
 ## 许可
 

@@ -2,7 +2,7 @@ name: test
 
 # 用 npm 上发布的那一份策略包跑测试，**不需要 app.asar**。
 #
-# 策略包的版本与 DSH 版本一一对应（`dsh-v0.2.1-rc.3` ↔ `@deepseek-ai/dsh-http-proxy@0.2.1-rc.3`），
+# 策略包的版本与 DSH 版本一一对应（`dsh-v0.2.3-alpha.2` ↔ `@deepseek-ai/dsh-http-proxy@0.2.3-alpha.2`），
 # 所以 matrix 里的每一项，就是"我们声称支持的一个 DSH 版本"。加一个版本 = 加一行。
 #
 # 本地跑 `npm test` 走的是同一条路径（pretest 准备运行时），只是只测一个版本。
@@ -24,13 +24,16 @@ jobs:
           - '0.2.0-rc.2'
           - '0.2.1-rc.3'
           - '0.2.1-rc.4'
+          - '0.2.2-rc.5'
+          - '0.2.3-alpha.2'
     name: DSH ${{ matrix.dsh }}
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          # DSH 0.2.3 起要求 24.22.3+；测试本身只装策略包，但按 DSH 的要求对齐。
+          node-version: 24
 
       # pretest（test/runtime.mjs）会把这个版本的策略包和 schemastery 装进 .test-runtime。
       - name: 跑测试

@@ -14,7 +14,7 @@ English ｜ [中文](README.md)
 
 ## Install
 
-Requires the DSH 0.2 series and Node.js 22+.
+Requires the DSH 0.2 series. This plugin adds no Node requirement of its own; the CLI / web build follow DSH (0.2.3 onwards needs Node.js 24.22.3+ or 26.13.1+), and Desktop bundles its runtime.
 
 ```sh
 dsh plugin --profile desktop add "/absolute/path/dsh-proxy-control"
@@ -42,30 +42,32 @@ That is also why this plugin can express "how DSH as a whole goes out" but not "
 
 ## DSH's network requests
 
-This plugin changes the **global dispatcher** of undici, the HTTP client bundled with DSH's Node — every `fetch` in the process goes through it. So what it covers is exactly the traffic that goes through the global `fetch`. Anything that creates its own `Agent`, uses WebSocket, or lives in another process is out of reach. The table below was checked against the DSH source of `dsh-v0.2.1-rc.3`:
+This plugin changes the **global dispatcher** of undici, the HTTP client bundled with DSH's Node — every `fetch` in the process goes through it. So what it covers is exactly the traffic that goes through the global `fetch`. Anything that creates its own `Agent`, uses WebSocket, or lives in another process is out of reach. The table below was checked package by package against the installed 0.2.3-alpha.2:
 
 | Traffic | How it is actually sent | Through the proxy |
 |---|---|---|
 | LLM chat | global `fetch` | ✅ |
-| Web search | global `fetch` | ✅ |
-| `web_fetch` | uses the dispatcher DSH hands back when the route says "proxy"; builds its own Agent when the route says "direct" | ✅ (when proxied) |
+| Web search | global `fetch`; neither provider returns page content, only titles, snippets and URLs | ✅ |
+| `web_fetch` | local fetching uses the global `fetch`; with the DeepSeek Fetch API, DeepSeek's servers fetch the page | ✅ (local); in server mode only that API call is proxied |
+| MCP servers over HTTP | global `fetch` (stdio MCP servers are subprocesses) | ✅ |
+| Plugin market, plugin details, upstream skill downloads | global `fetch` | ✅ |
 | Account and quota | global `fetch` | ✅ |
 | Speech to text (experimental) | global `fetch` | ✅ |
-| Subprocesses (bash / pwsh / git / pnpm / curl…) | inherit `HTTP(S)_PROXY` and `NODE_USE_ENV_PROXY=1` | ✅ |
-| Telemetry (OTEL) | `node:https` with its own Agent | ❌ bypasses the global dispatcher |
-| Web UI, GitHub webhook | inbound | n/a |
-| HMR and browser connection | WebSocket | ❌ DSH does not proxy it |
+| Translation (experimental) | global `fetch` | ✅ |
+| Subprocesses (bash / pwsh / git / pnpm / gh / curl…) | inherit `HTTP(S)_PROXY` and `NODE_USE_ENV_PROXY=1` | ✅ |
+| Telemetry (OTEL: product events and session logs) | `node:https` with its own Agent | ❌ bypasses the global dispatcher |
+| Web UI, GitHub webhook, ACP | inbound | n/a |
+| HMR, browser connection, LiveShare relay | WebSocket | ❌ DSH does not proxy it |
 | Electron itself (auto-update, sign-in) | another process | ❌ |
 
-`web_fetch` is the one row that may either use the proxy or build its own connection:
+`web_fetch` has two providers, and the proxy only matters for the first:
 
-Looking something up in a conversation usually takes two steps. **Search** goes to DeepSeek's servers (`web_search`) and comes back with titles, snippets and URLs — not page content. **Fetching** is what the model does with the chosen URL (`web_fetch`), and it runs **on this machine** and brings back the content. Only the second step is affected by the proxy:
+Looking something up in a conversation usually takes two steps. **Search** goes to DeepSeek's servers (`web_search`) and comes back with titles, snippets and URLs — never page content. **Fetching** is what the model does with the chosen URL (`web_fetch`), and it has two implementations:
 
-- **DSH decides how the fetch goes**: when the route says "proxy", the request goes to the proxy and **the proxy also resolves the hostname**; when it says "direct", DSH resolves DNS itself and pins the resolved address to that one connection (so the answer cannot be swapped mid-connection).
-- **http/https only, and redirects are followed same-origin only**, up to 5 hops. A redirect to another host (short links, sign-in jumps) is not followed automatically — the result comes back so the model can decide whether to fetch the new URL, and that fetch is routed again.
-- **The model receives Markdown**, not raw HTML; an over-long page is truncated and flagged.
-- **The User-Agent is `deepseek-harness/0.0.1`**, explicitly not a browser disguise, so some sites answer 403 or a captcha — that has nothing to do with the proxy and another proxy will not change it.
-- The default **timeout is 30 seconds**; a timeout or a refusal comes back with the failure reason.
+- **Local fetching (the shipped default)**: DSH fetches on this machine and converts the page to Markdown through the global `fetch` — this plugin's proxy and direct list apply. http/https only; redirects are followed same-origin only, up to 5 hops; the default timeout is 30 seconds; the User-Agent is `deepseek-harness/0.0.1`, which is not a browser disguise, so some sites answer 403 or a captcha regardless of the proxy.
+- **DeepSeek Fetch API**: the URL goes to DeepSeek and its servers fetch the page and return Markdown. That call still goes through the global `fetch` and is still proxied, but the target site is not visited by you; it rejects redirects instead of following them, and reports the requested URL with a 200.
+
+Switch under **Settings → Plugins → "Web search and fetch"**, in the "Web fetch provider" dropdown. The model receives Markdown either way; an over-long page is truncated and flagged, and a timeout or refusal comes back with the failure reason.
 
 ## Known limitations
 
@@ -75,9 +77,9 @@ Looking something up in a conversation usually takes two steps. **Search** goes 
 - **PAC is not parsed**: DSH routes by address only and has no PAC capability; a PAC script in the system settings is treated as a direct connection.
 - **The system bypass list is ignored wholesale**: DSH's direct matcher compares hostname suffixes only and does not support wildcard forms like `127.*`, `<local>`; loopback addresses are forced direct anyway.
 - **The direct list does not support CIDR**: same reason — DSH's matcher has no notion of network ranges.
-- **No per-category switches**: DSH sends LLM chat and web search to the same URL, so they cannot be told apart at the transport layer; finer rules are left to the proxy app.
+- **No per-category switches**: DSH sends both LLM chat and web search to DeepSeek's APIs (the endpoint depends on the search provider and the model route), so they cannot be told apart at the transport layer; finer rules are left to the proxy app.
 - **Custom CA is up to you**: a proxy doing TLS interception needs `NODE_EXTRA_CA_CERTS`, which is a Node mechanism; this plugin does not set it.
-- **The settings routes accept loopback requests only**: that is a safety boundary this plugin adds (it also validates `Host` and the request body shape).
+- **The settings routes require authentication**: since DSH 0.2.2-rc.2, `webServer` routes require authentication by default and this plugin declares no anonymous route; on top of that it validates the loopback address, `Host`, and the request body shape.
 - **A proxy in `.env` wins**: DSH passes the user's own environment values to subprocesses verbatim, so subprocesses follow `.env` and diverge from this plugin's setting; the panel and the logs point that out.
 
 ## Troubleshooting
@@ -87,6 +89,8 @@ The authority on "what is in effect" is the "effective proxy" line in the panel.
 ```powershell
 $env:HTTPS_PROXY; $env:NODE_USE_ENV_PROXY
 ```
+
+The plugin's four routes require authentication, so a request from the command line answers 401 — they exist for the panel only; debug from the settings page.
 
 ## License
 
