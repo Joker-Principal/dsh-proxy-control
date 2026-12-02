@@ -44,8 +44,7 @@ window.__ModuleLoader__.load({
 				'支持 host:port 与 http=…;https=… 两种写法\n没有打开或没配地址就是直连，这也是有效状态。\n不解析 PAC，以及系统 bypass 列表里的通配写法（127.*、<local>）DSH 不支持，会被整份忽略。',
 			systemRefresh: '重新探测',
 			systemPac: 'PAC 脚本（DSH 不解析）',
-			systemWebOnly: '这一项只在桌面版提供：它读的是运行 dsh 那台机器的 Windows 设置，Web 端不提供。',
-			systemWindowsOnly: '这一项只在 Windows 上有：它读的是 Windows 的 Internet Settings。',
+			systemUnavailable: '这一项读的是运行 dsh 那台机器的系统设置：Windows 读 Internet Settings，macOS 读系统代理，Linux 读 GNOME 设置。这里读不到，按直连处理。',
 
 			// 结构化消息：宿主只发 `{ code, params }`，文案在这里按语言取。
 			valueSeparator: '：',
@@ -116,8 +115,7 @@ window.__ModuleLoader__.load({
 				'Accepts both host:port and http=…;https=… forms\nBeing off, or having no address configured, means direct — also a valid state.\nPAC is not parsed, and wildcard entries in the system bypass list (127.*, <local>) are not supported by DSH — the list is dropped wholesale.',
 			systemRefresh: 'Detect again',
 			systemPac: 'PAC script (DSH does not parse it)',
-			systemWebOnly: 'This one is desktop-only: it reads the Windows settings of the machine running dsh, and the web build does not offer it.',
-			systemWindowsOnly: 'This one exists on Windows only: it reads the Windows Internet Settings.',
+			systemUnavailable: 'This reads the system settings of the machine running dsh: Internet Settings on Windows, the system proxy on macOS, GNOME settings on Linux. It is not readable here, so this is a direct connection.',
 
 			valueSeparator: ': ',
 			listSeparator: '; ',
@@ -524,16 +522,11 @@ window.__ModuleLoader__.load({
 			/**
 			 * 「系统代理」在这里能不能用；不能用时给一句具体原因。
 			 *
-			 * 两种不可用：Web 端（读的是宿主机的 Windows 设置，不在支持范围内）、非 Windows
-			 * （没有 Internet Settings 可读）。宿主在状态里用 desktop 与 system.supported 说明，
-			 * 界面只负责照说 —— 不允许用户选一个只会得到直连的来源。
+			 * 宿主按平台自己去读（Windows 注册表 / macOS scutil / Linux GNOME），读不到就把
+			 * `system.supported` 报成 false —— 界面只负责照说，不允许用户选一个只会得到直连的来源。
+			 * 这一项与界面跑在桌面还是浏览器里无关：读的都是运行 dsh 那台机器。
 			 */
-			const systemUnavailable =
-				status.system !== undefined && status.system.supported === false
-					? status.desktop === false
-						? copy.systemWebOnly
-						: copy.systemWindowsOnly
-					: ''
+			const systemUnavailable = status.system !== undefined && status.system.supported === false ? copy.systemUnavailable : ''
 
 			/**
 			 * 三选一里的一个选项；点一下立刻保存（mode 是 volatile，会就地生效）。

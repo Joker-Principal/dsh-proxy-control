@@ -81,7 +81,7 @@ function moduleURL(path) {
  */
 const policy = await import(moduleURL(join(runtimeDir, "node_modules/@deepseek-ai/dsh-http-proxy/lib/index.js")));
 const { chooseSystemProxy, inspectProxyUrl, normalizeSettings, parseNoProxyList } = await import("../lib/logic.js");
-const { isDesktopHost, readWindowsSystemProxy } = await import("../lib/system-proxy.js");
+const { parseGsettingsProxy, parseScutilProxy, readSystemProxy } = await import("../lib/system-proxy.js");
 const plugin = await import("../lib/index.js");
 
 // ---- 2. 测试运行器 ----------------------------------------------------------
@@ -458,55 +458,112 @@ await test("探测层说不可用时，原样透传它的代码（不要覆盖�
 	assert.deepEqual(chooseSystemProxy({ supported: false }).reason, { code: "system.unsupported" });
 });
 
-// ---- 6b. 系统代理只在桌面版提供 --------------------------------------------
+// ---- 6b. 系统代理：按平台读，读不到就如实说 --------------------------------
 
-console.log("\n系统代理：只在桌面版提供\n");
-/** 临时把本进程伪装成桌面版（Electron）或 Web 端，跑完恢复。 */
-async function asHost(desktop, body) {
-	const saved = process.versions.electron;
-	try {
-		if (desktop) process.versions.electron = "test";
-		else delete process.versions.electron;
-		return await body();
-	} finally {
-		if (saved === undefined) delete process.versions.electron;
-		else process.versions.electron = saved;
-	}
-}
+console.log("\n系统代理：按平台读\n");
 
-await test("桌面版：系统代理可读（这里用假注册表输出）", async () => {
-	await asHost(true, async () => {
-		assert.equal(isDesktopHost(), true);
-		const detection = await readWindowsSystemProxy({
-			run: async () => "    ProxyEnable    REG_DWORD    0x1\r\n    ProxyServer    REG_SZ    127.0.0.1:7890\r\n"
-		});
-		if (process.platform !== "win32") {
-			// 注册表只有 Windows 有；CI 跑在 Linux 上，这里要断言的是"如实回答没有这个概念"，
-			// 而不是把 Windows 才能通过的行为当成平台无关的。
-			assert.equal(detection.supported, false);
-			assert.equal(detection.code, "system.windowsOnly");
-			return;
-		}
-		assert.equal(detection.supported, true, "Windows 桌面版应当能读");
-		assert.equal(detection.enable, true);
-		assert.equal(detection.server, "127.0.0.1:7890");
-	});
+/** 一份真实的 `scutil --proxy` 输出（macOS）。 */
+const SCUTIL_MANUAL = `<dictionary> {
+  ExceptionsList : <array> {
+    0 : *.local
+    1 : 169.254/16
+  }
+  HTTPEnable : 1
+  HTTPPort : 7890
+  HTTPProxy : 127.0.0.1
+  HTTPSEnable : 1
+  HTTPSPort : 7890
+  HTTPSProxy : 127.0.0.1
+  ProxyAutoConfigEnable : 0
+}`;
+
+await test("macOS：scutil 输出被解析成同一套形状（https 也带上）", () => {
+	const detection = parseScutilProxy(SCUTIL_MANUAL);
+	assert.equal(detection.supported, true);
+	assert.equal(detection.enable, true);
+	assert.equal(detection.server, "http=127.0.0.1:7890;https=127.0.0.1:7890");
+	assert.equal(detection.bypass, "*.local 169.254/16");
+	assert.equal(chooseSystemProxy(detection).proxy, "http://127.0.0.1:7890");
 });
 
-await test("Web 端：系统代理直接判为不提供，连注册表都不读", async () => {
-	await asHost(false, async () => {
-		assert.equal(isDesktopHost(), false);
-		let ran = false;
-		const detection = await readWindowsSystemProxy({
-			run: async () => {
-				ran = true;
-				return "";
-			}
-		});
-		assert.equal(detection.supported, false);
-		assert.equal(ran, false, "不提供就不该去起 reg.exe");
-		assert.equal(detection.code, "system.webOnly");
+await test("macOS：没开代理时如实报 enable=false", () => {
+	const detection = parseScutilProxy("<dictionary> {\n  HTTPEnable : 0\n  HTTPSEnable : 0\n  ProxyAutoConfigEnable : 0\n}");
+	assert.equal(detection.enable, false);
+	assert.deepEqual(chooseSystemProxy(detection).reason, { code: "system.off" });
+});
+
+await test("macOS：PAC 只作为提示，不参与解析", () => {
+	const detection = parseScutilProxy(SCUTIL_MANUAL.replace("ProxyAutoConfigEnable : 0", "ProxyAutoConfigEnable : 1\n  ProxyAutoConfigURLString : http://x/proxy.pac"));
+	assert.equal(detection.autoConfigUrl, "http://x/proxy.pac");
+	const chosen = chooseSystemProxy(detection);
+	assert.ok(
+		chosen.notes.some((note) => note.code === "system.pac"),
+		"PAC 要作为提示报出来"
+	);
+	assert.equal(chosen.proxy, "http://127.0.0.1:7890", "PAC 不妨碍已经读到的代理");
+});
+
+await test("Linux：GNOME 的 manual / auto / none 三种模式", () => {
+	const manual = parseGsettingsProxy({
+		mode: "'manual'",
+		httpHost: "'127.0.0.1'",
+		httpPort: "7890",
+		httpsHost: "''",
+		httpsPort: "0",
+		pacUrl: "''",
+		ignoreHosts: "['localhost', '127.0.0.0/8']"
 	});
+	assert.equal(manual.enable, true);
+	assert.equal(manual.server, "http=127.0.0.1:7890");
+	assert.equal(chooseSystemProxy(manual).proxy, "http://127.0.0.1:7890");
+
+	const auto = parseGsettingsProxy({ mode: "'auto'", httpHost: "''", httpPort: "0", httpsHost: "''", httpsPort: "0", pacUrl: "'http://x/proxy.pac'", ignoreHosts: "[]" });
+	assert.equal(auto.enable, true, "auto + PAC 也算配了系统代理");
+	assert.equal(auto.autoConfigUrl, "http://x/proxy.pac");
+
+	const none = parseGsettingsProxy({ mode: "'none'", httpHost: "''", httpPort: "0", httpsHost: "''", httpsPort: "0", pacUrl: "''", ignoreHosts: "[]" });
+	assert.equal(none.enable, false);
+	assert.deepEqual(chooseSystemProxy(none).reason, { code: "system.off" });
+});
+
+await test("按平台分派：三个平台各自可用，未知平台如实报读不到", async () => {
+	assert.deepEqual(await readSystemProxy({ platform: "freebsd" }), { supported: false, code: "system.noSource" });
+
+	const viaWindows = await readSystemProxy({
+		platform: "win32",
+		run: async () => "    ProxyEnable    REG_DWORD    0x1\r\n    ProxyServer    REG_SZ    127.0.0.1:7890\r\n"
+	});
+	assert.equal(viaWindows.supported, true);
+	assert.equal(viaWindows.server, "127.0.0.1:7890");
+
+	const viaMac = await readSystemProxy({ platform: "darwin", run: async () => SCUTIL_MANUAL });
+	assert.equal(viaMac.server, "http=127.0.0.1:7890;https=127.0.0.1:7890");
+
+	const viaLinux = await readSystemProxy({
+		platform: "linux",
+		run: async (args) => {
+			const key = args.slice(1).join(" ");
+			if (key === "org.gnome.system.proxy mode") return "'manual'\n";
+			if (key === "org.gnome.system.proxy.http host") return "'127.0.0.1'\n";
+			if (key === "org.gnome.system.proxy.http port") return "7890\n";
+			if (key === "org.gnome.system.proxy.https host") return "''\n";
+			if (key === "org.gnome.system.proxy.https port") return "0\n";
+			return "''\n";
+		}
+	});
+	assert.equal(viaLinux.server, "http=127.0.0.1:7890");
+});
+
+await test("Linux：gsettings 不可用时如实报读不到（不猜）", async () => {
+	const detection = await readSystemProxy({ platform: "linux", run: async () => { throw new Error("gsettings: command not found"); } });
+	assert.equal(detection.supported, false);
+	assert.equal(detection.code, "system.noSource");
+});
+
+await test("本机平台：探测不抛异常，形状固定", async () => {
+	const detection = await readSystemProxy();
+	assert.equal(typeof detection.supported, "boolean");
+	if (detection.supported === false) assert.equal(typeof detection.code, "string");
 });
 
 // ---- 7. 策略安装与路由（真实运行时）----------------------------------------
@@ -665,31 +722,32 @@ await test("方法不匹配被拒绝（405）", async () => {
 	assert.equal((await call(route("/proxy-control/refresh"), { method: "GET" })).status, 405);
 });
 
-await test("Web 端：状态里 desktop 为 false，系统那行随之为不支持", async () => {
-	await asHost(false, async () => {
-		const response = await call(route("/proxy-control/state"));
-		assert.equal(response.status, 200);
-		assert.equal(response.body.desktop, false);
-		assert.equal(response.body.system.supported, false);
-		assert.equal(response.body.system.enabled, false);
-	});
+await test("状态里不再有 desktop 字段（这一项与界面跑在哪无关）", async () => {
+	const response = await call(route("/proxy-control/state"));
+	assert.equal(response.status, 200);
+	assert.equal(Object.hasOwn(response.body, "desktop"), false);
+	assert.equal(typeof response.body.platform, "string");
+	assert.equal(typeof response.body.system.supported, "boolean");
 });
 
-await test("Web 端 + 配置里写着 system：按直连处理并说清原因，不算错误", async () => {
-	await asHost(false, async () => {
-		const before = (await call(route("/proxy-control/state"))).body.settings.mode;
-		const response = await call(route("/proxy-control/config"), { method: "POST", body: { mode: "system" } });
-		assert.equal(response.body.settings.mode, "system", "配置照存，不悄悄替用户改设置");
+await test("配置写着 system：按平台读到的结果处理，读不到也不算错误", async () => {
+	const before = (await call(route("/proxy-control/state"))).body.settings.mode;
+	const response = await call(route("/proxy-control/config"), { method: "POST", body: { mode: "system" } });
+	assert.equal(response.body.settings.mode, "system", "配置照存，不悄悄替用户改设置");
+	if (response.body.system.supported === true && response.body.system.enabled === true) {
+		// 这台机器真开着系统代理：那就该用上它，或者明确说地址不能用。
+		assert.ok(response.body.effective.source.code === "system.set" || String(response.body.effective.source.code).startsWith("proxy."));
+	} else {
 		assert.equal(response.body.effective.installed, "");
 		assert.equal(response.body.effective.layer, "none");
-		assert.equal(response.body.effective.source.code, "system.webOnly");
-		assert.equal(response.body.effective.problem, false, "不提供这一项不是用户的错");
-		assert.equal(response.body.effective.error, "", "这不是错误，只是这一项不提供");
+		assert.ok(String(response.body.effective.source.code).startsWith("system."), "原因代码要说清是系统代理这一项");
+		assert.equal(response.body.effective.problem, false, "没配系统代理不是用户的错");
+		assert.equal(response.body.effective.error, "", "这不是错误");
 		assert.equal(policy.proxyRouteFor(TARGET).proxied, false);
-		// 恢复原来的来源，别把 system 留给后面的用例。
-		await call(route("/proxy-control/config"), { method: "POST", body: { mode: before } });
-		assert.equal((await call(route("/proxy-control/state"))).body.settings.mode, before);
-	});
+	}
+	// 恢复原来的来源，别把 system 留给后面的用例。
+	await call(route("/proxy-control/config"), { method: "POST", body: { mode: before } });
+	assert.equal((await call(route("/proxy-control/state"))).body.settings.mode, before);
 });
 
 console.log("\n自测与重读");

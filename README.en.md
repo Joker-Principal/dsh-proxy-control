@@ -6,7 +6,7 @@ English ｜ [中文](README.md)
 
 ## Features
 
-- **Three sources**: built-in (the DSH launch environment) / system (the Windows proxy settings) / manual — pick one.
+- **Three sources**: built-in (the DSH launch environment) / system (the operating system proxy) / manual — pick one.
 - **Effective immediately**: switching the source, changing the address or the direct list applies to the next request.
 - **Honest reporting**: shows how traffic will *actually* be routed right now and which layer's setting is in effect, not "what this plugin installed".
 - **Self-test** goes through the real call path; direct is a valid result too.
@@ -74,7 +74,7 @@ Switch under **Settings → Plugins → "Web search and fetch"**, in the "Web fe
 ## Known limitations
 
 - **SOCKS proxies**: DSH itself only accepts `http://` / `https://` proxy addresses, so a `socks5://` address has no effect — those requests connect directly instead of through the proxy. That is why this plugin does not offer SOCKS either; use the HTTP port your proxy app provides (the mixed port usually is HTTP).
-- **The system proxy is desktop only**: it reads the Windows settings of the machine **running DSH**; the web build may be reading another machine's, and it invites the assumption that it means the browser's, so this plugin disables it there.
+- **The system proxy is read per platform**: Internet Settings on Windows, `scutil --proxy` on macOS, GNOME `gsettings` on Linux (KDE and environment-only setups are not readable). It always reads the settings of the machine **running DSH**, whether the panel lives in a desktop window or a browser; an unreadable source means a direct connection.
 - **The system proxy needs a manual refresh**: it is read only while selected; after changing the system settings, click "Detect again".
 - **PAC is not parsed**: DSH routes by address only and has no PAC capability; a PAC script in the system settings is treated as a direct connection.
 - **The system bypass list is ignored wholesale**: DSH's direct matcher compares hostname suffixes only and does not support wildcard forms like `127.*`, `<local>`; loopback addresses are forced direct anyway.

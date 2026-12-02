@@ -40,3 +40,22 @@ jobs:
         run: npm test
         env:
           DSH_PROXY_VERSION: ${{ matrix.dsh }}
+
+  # 系统代理读取器分平台（Windows 注册表 / macOS scutil / Linux gsettings），
+  # 所以同一套测试要在另外两个系统上也跑一遍；版本矩阵留在 ubuntu 上省时间。
+  cross-platform:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    name: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: 跑测试（默认 DSH 版本）
+        run: npm test
