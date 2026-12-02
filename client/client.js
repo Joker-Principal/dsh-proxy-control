@@ -68,7 +68,9 @@ window.__ModuleLoader__.load({
 			directShort: '直连',
 			ms: '毫秒',
 			via: '经由',
-			installed: '生效中的代理',
+			installed: '生效中的代理：',
+			wrapOpen: '（',
+			wrapClose: '）',
 			loadFailed: '读取状态失败',
 			saveFailed: '保存失败',
 			testFailed: '测试失败'
@@ -90,7 +92,7 @@ window.__ModuleLoader__.load({
 			builtinHelp:
 				'At launch DSH reads only two places: process variables exported before launch, and $DSH_HOME/.env (where HTTP_PROXY / HTTPS_PROXY can be written). Neither present means direct.\nThat file is read once at launch, so this cannot change during the run: "Read again" only re-displays it, and editing .env requires a restart.\nNote: setting only HTTPS_PROXY leaves http:// targets direct.',
 			builtinRefresh: 'Read again',
-			envSourceLabel: 'source:',
+			envSourceLabel: 'source: ',
 			envFromProcess: 'variables exported before launch',
 
 			system: 'System proxy',
@@ -122,7 +124,9 @@ window.__ModuleLoader__.load({
 			directShort: 'direct',
 			ms: 'ms',
 			via: 'via',
-			installed: 'Proxy in effect',
+			installed: 'Proxy in effect: ',
+			wrapOpen: ' (',
+			wrapClose: ')',
 			loadFailed: 'Could not read the state',
 			saveFailed: 'Could not save',
 			testFailed: 'Test failed'
@@ -537,9 +541,8 @@ window.__ModuleLoader__.load({
 			 */
 			const effectiveText =
 				copy.installed +
-				'：' +
 				(effective.installed || copy.directShort) +
-				(effective.layer === 'launch' || effective.layer === 'plugin' ? '（' + (effective.layer === 'launch' ? copy.layerLaunch : copy.layerPlugin) + '）' : '')
+				(effective.layer === 'launch' || effective.layer === 'plugin' ? copy.wrapOpen + (effective.layer === 'launch' ? copy.layerLaunch : copy.layerPlugin) + copy.wrapClose : '')
 
 			/**
 			 * 自测结果那一句话，放在「自测地址」那一行里（紧跟着输入框与测试图标）。
