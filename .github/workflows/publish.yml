@@ -7,7 +7,8 @@ name: publish
 #   2. 这个 workflow 因 tag 触发 → 版本在 npm 上还不存在 → `npm publish`
 #   3. 版本已经发过（比如重复推同一个 tag）→ 打一行 notice 就结束，不会报红
 #
-# 需要一次性准备：仓库 secret `NPM_TOKEN`（npm 的 Automation token，见提交说明）。
+# 需要一次性准备：npm 包上的 Trusted Publisher 配置（见"发布到 npm"一步的注释）。
+# 不再需要 NPM_TOKEN：npm 已限制绕过 2FA 的 token 用于发布，OIDC 是官方推荐路径。
 
 on:
   push:
@@ -53,9 +54,11 @@ jobs:
 
       - name: 发布到 npm
         if: steps.check.outputs.exists == 'false'
+        # 认证走 Trusted Publishing（OIDC）：不需要任何 token secret，npm 用本 workflow 的
+        # OIDC 身份核对该包配置的信任关系，并自动附上 provenance。
+        # 前提（在 npm 包设置里一次配好）：包 Settings → Trusted Publisher →
+        # GitHub Actions，仓库 Joker-Principal/dsh-proxy-control、workflow publish.yml。
         run: npm publish --access public --provenance
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       # 发布完把实际内容打成摘要写进日志，方便回头核对"到底传了什么"。
       - name: 记录本次打出的文件清单
