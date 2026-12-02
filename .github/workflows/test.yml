@@ -28,9 +28,9 @@ jobs:
           - '0.2.3-alpha.2'
     name: DSH ${{ matrix.dsh }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           # DSH 0.2.3 起要求 24.22.3+；测试本身只装策略包，但按 DSH 的要求对齐。
           node-version: 24
