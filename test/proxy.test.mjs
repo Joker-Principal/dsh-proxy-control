@@ -308,26 +308,57 @@ await test("http:// 与 https:// 被接受，并给出协议类型", () => {
 	assert.equal(inspectProxyUrl("https://proxy.example:8443").type, "https");
 	assert.equal(inspectProxyUrl("http://user:pass@127.0.0.1:7890").hasCredentials, true);
 });
-await test("SOCKS 被拒绝，并说清后果（直连）与替代做法（HTTP 端口）", () => {
-	// 用户要知道两件事：填了会怎样（不生效、请求直连），以及该怎么改（换成 HTTP 端口）。
-	// 只说"非法"会让人以为地址写错了；把 web_fetch 拉进来则是把特例当成了原因。
+await test("SOCKS 被拒绝，并给出可翻译的原因代码", () => {
+	// 原因现在是结构化的（宿主只给 code + params），文案由界面按语言渲染。
 	for (const value of ["socks5://127.0.0.1:1080", "socks://127.0.0.1:1080", "socks5h://127.0.0.1:1080"]) {
 		const inspected = inspectProxyUrl(value);
 		assert.equal(inspected.ok, false, `${value} 不该被接受`);
 		assert.equal(inspected.socks, true);
-		assert.match(inspected.reason, /DSH/, "理由要点明这是 DSH 自身的限制，而不是插件的设置问题");
-		assert.match(inspected.reason, /只接受 http/, "理由要点出只接受 http(s) 地址");
-		assert.match(inspected.reason, /直连/, "理由要说清后果是直连");
-		assert.doesNotMatch(inspected.reason, /web_fetch/, "SOCKS 对所有流量都不支持，不是 web_fetch 专属");
+		assert.equal(inspected.reason.code, "proxy.socks");
+		assert.equal(inspected.reason.params.scheme, value.slice(0, value.indexOf("//")));
 	}
 });
 await test("缺协议与空值分别给不同原因", () => {
 	assert.equal(inspectProxyUrl("").ok, false);
 	assert.equal(inspectProxyUrl("").empty, true);
 	assert.equal(inspectProxyUrl("   ").empty, true, "只有空白也算未填写");
-	assert.equal(inspectProxyUrl("").reason, "未填写代理地址");
-	assert.match(inspectProxyUrl("127.0.0.1:7890").reason, /不是合法的 URL/);
-	assert.match(inspectProxyUrl("ftp://127.0.0.1:21").reason, /不是受支持的代理协议/);
+	assert.deepEqual(inspectProxyUrl("").reason, { code: "proxy.empty" });
+	assert.equal(inspectProxyUrl("127.0.0.1:7890").reason.code, "proxy.invalid");
+	assert.equal(inspectProxyUrl("ftp://127.0.0.1:21").reason.code, "proxy.scheme");
+	assert.equal(inspectProxyUrl("ftp://127.0.0.1:21").reason.params.scheme, "ftp:");
+});
+
+await test("结构化文案：两种语言的消息键一一对应", async () => {
+	const { readFileSync } = await import("node:fs");
+	const source = readFileSync(new URL("../client/client.js", import.meta.url), "utf8");
+	const messageKeys = (name) => {
+		const start = source.indexOf(`const ${name} = {`);
+		const end = source.indexOf("\n\t\t}", start);
+		const block = source.slice(start, end);
+		return [...block.matchAll(/^\t\t\t(msg_[A-Za-z0-9_]+):/gmu)].map((match) => match[1]).sort();
+	};
+	const zhKeys = messageKeys("zh");
+	const enKeys = messageKeys("en");
+	assert.ok(zhKeys.length > 0, "消息词典不能是空的");
+	assert.deepEqual(enKeys, zhKeys, "少一条就会让英文界面露出代码");
+});
+
+await test("结构化文案：SOCKS 那条在两个语言里都说清后果，且不把 web_fetch 当原因", async () => {
+	const { readFileSync } = await import("node:fs");
+	const source = readFileSync(new URL("../client/client.js", import.meta.url), "utf8");
+	const text = (name) => {
+		const start = source.indexOf(`const ${name} = {`);
+		const end = source.indexOf("\n\t\t}", start);
+		const block = source.slice(start, end);
+		return block.match(/msg_proxy_socks:\s*\n?\s*'((?:[^'\\]|\\.)*)'/u)?.[1] ?? "";
+	};
+	for (const [name, direct] of [["zh", "直连"], ["en", "direct"]]) {
+		const line = text(name);
+		assert.ok(line !== "", `${name}: 缺 msg_proxy_socks`);
+		assert.ok(line.includes("http"), `${name}: 要点出只接受 http(s)`);
+		assert.ok(line.includes(direct), `${name}: 要说清后果是直连`);
+		assert.ok(!line.includes("web_fetch"), `${name}: SOCKS 对所有流量都不支持，不是 web_fetch 专属`);
+	}
 });
 
 // ---- 4. 纯逻辑：直连名单 ----------------------------------------------------
@@ -350,8 +381,7 @@ await test("CIDR 被丢弃并回报警告（策略的匹配器只做主机名后
 	const parsed = parseNoProxyList("10.0.0.0/8, api.deepseek.com");
 	assert.deepEqual(parsed.entries, ["api.deepseek.com"]);
 	assert.equal(parsed.warnings.length, 1);
-	assert.match(parsed.warnings[0], /不支持 CIDR/);
-	assert.match(parsed.warnings[0], /10\.0\.0\.0\/8/);
+	assert.deepEqual(parsed.warnings[0], { code: "noProxy.cidr", params: { entry: "10.0.0.0/8" } });
 });
 
 // ---- 5. 纯逻辑：配置归一化 --------------------------------------------------
@@ -400,34 +430,32 @@ await test("http=…;https=… 形态：https 优先于 http 与通配写法", (
 await test("未启用系统代理 → 直连，且不算失败", () => {
 	const chosen = chooseSystemProxy({ enable: false, server: "127.0.0.1:7890" });
 	assert.equal(chosen.proxy, "");
-	assert.match(chosen.reason, /未启用/);
+	assert.deepEqual(chosen.reason, { code: "system.off" });
 	assert.equal(chosen.notes.length, 0);
 });
 await test("启用了但没填服务器地址 → 直连", () => {
 	const chosen = chooseSystemProxy({ enable: true, server: "" });
 	assert.equal(chosen.proxy, "");
-	assert.match(chosen.reason, /未配置服务器地址/);
+	assert.deepEqual(chosen.reason, { code: "system.noServer" });
 });
 await test("PAC 被报告为提示，而不是失败", () => {
 	const chosen = chooseSystemProxy({ enable: true, server: "127.0.0.1:7890", autoConfigUrl: "http://x/proxy.pac" });
 	assert.equal(chosen.proxy, "http://127.0.0.1:7890", "PAC 不妨碍已经读到的代理");
-	assert.equal(chosen.reason, "");
-	assert.match(chosen.notes.join(" "), /不解析 PAC/);
+	assert.equal(chosen.reason, undefined, "成功时没有原因代码");
+	assert.deepEqual(chosen.notes, [{ code: "system.pac" }]);
 });
 await test("系统 bypass 的通配写法被丢弃并说明原因", () => {
 	// Windows 的 bypass 里大量是 `127.*`、`<local>` 这类写法，而本 Harness 的匹配器只做
 	// 主机名后缀比较，照搬过去就是一堆永不匹配的垃圾条目。
 	const chosen = chooseSystemProxy({ enable: true, server: "127.0.0.1:7890", bypass: "localhost;127.*;<local>" });
-	assert.match(chosen.notes.join(" "), /不支持，已忽略/);
-	assert.match(chosen.notes.join(" "), /回环地址始终直连/);
+	assert.deepEqual(chosen.notes, [{ code: "system.bypass" }]);
 });
-await test("探测层说不可用时，用它给的具体原因（不要覆盖成笼统那句）", () => {
-	const chosen = chooseSystemProxy({ supported: false, reason: "Web 端（dsh web）不提供系统代理，它读的是宿主机的 Windows 设置" });
+await test("探测层说不可用时，原样透传它的代码（不要覆盖成笼统那条）", () => {
+	const chosen = chooseSystemProxy({ supported: false, code: "system.webOnly" });
 	assert.equal(chosen.proxy, "");
-	assert.match(chosen.reason, /Web 端/);
-	assert.match(chosen.reason, /按直连处理/);
-	// 没给原因时回落到原来那句（非 Windows 的探测结果就是这样）。
-	assert.match(chooseSystemProxy({ supported: false }).reason, /当前平台没有可读的系统代理设置/);
+	assert.deepEqual(chosen.reason, { code: "system.webOnly" });
+	// 没给代码时回落到笼统那条（非 Windows 的探测结果就是这样）。
+	assert.deepEqual(chooseSystemProxy({ supported: false }).reason, { code: "system.unsupported" });
 });
 
 // ---- 6b. 系统代理只在桌面版提供 --------------------------------------------
@@ -456,7 +484,7 @@ await test("桌面版：系统代理可读（这里用假注册表输出）", as
 			// 注册表只有 Windows 有；CI 跑在 Linux 上，这里要断言的是"如实回答没有这个概念"，
 			// 而不是把 Windows 才能通过的行为当成平台无关的。
 			assert.equal(detection.supported, false);
-			assert.match(String(detection.reason), /Windows/);
+			assert.equal(detection.code, "system.windowsOnly");
 			return;
 		}
 		assert.equal(detection.supported, true, "Windows 桌面版应当能读");
@@ -477,7 +505,7 @@ await test("Web 端：系统代理直接判为不提供，连注册表都不读"
 		});
 		assert.equal(detection.supported, false);
 		assert.equal(ran, false, "不提供就不该去起 reg.exe");
-		assert.match(String(detection.reason), /Web 端/);
+		assert.equal(detection.code, "system.webOnly");
 	});
 });
 
@@ -523,7 +551,9 @@ await test("GET /state 的形状：设置、警告、生效情况、环境、系
 	assert.deepEqual(response.body.warnings, []);
 	assert.equal(typeof response.body.effective.installed, "string");
 	assert.equal(response.body.effective.layer, "none");
-	assert.equal(typeof response.body.effective.source, "string");
+	assert.equal(typeof response.body.effective.source, "object", "来源是结构化的 { code, params }");
+	assert.equal(typeof response.body.effective.source.code, "string");
+	assert.equal(typeof response.body.effective.problem, "boolean");
 	assert.ok(Array.isArray(response.body.effective.notes));
 	assert.equal(typeof response.body.environment.available, "boolean");
 	assert.match(response.body.environment.envFile, /\.env$/, "要给出查过的那个文件");
@@ -652,8 +682,8 @@ await test("Web 端 + 配置里写着 system：按直连处理并说清原因，
 		assert.equal(response.body.settings.mode, "system", "配置照存，不悄悄替用户改设置");
 		assert.equal(response.body.effective.installed, "");
 		assert.equal(response.body.effective.layer, "none");
-		assert.match(response.body.effective.source, /Web 端/);
-		assert.match(response.body.effective.source, /按直连处理/);
+		assert.equal(response.body.effective.source.code, "system.webOnly");
+		assert.equal(response.body.effective.problem, false, "不提供这一项不是用户的错");
 		assert.equal(response.body.effective.error, "", "这不是错误，只是这一项不提供");
 		assert.equal(policy.proxyRouteFor(TARGET).proxied, false);
 		// 恢复原来的来源，别把 system 留给后面的用例。
@@ -713,7 +743,9 @@ await test("配置就是直连时，自测如实报直连 —— 直连也是一
 await test("配置被策略拒绝（SOCKS）时，状态与自测都反映实际生效的直连", async () => {
 	const configured = await call(route("/proxy-control/config"), { method: "POST", body: { mode: "manual", proxy: "socks5://127.0.0.1:1080", noProxy: "" } });
 	// 拒绝的原因在配置那一侧如实给出，被拒的代理不该生效。
-	assert.match(configured.body.effective.source, /只接受 http/);
+	assert.equal(configured.body.effective.source.code, "proxy.socks");
+	assert.equal(configured.body.effective.source.params.scheme, "socks5:");
+	assert.equal(configured.body.effective.problem, true, "用户明确要了却用不了，要标成问题");
 	assert.equal(configured.body.effective.installed, "", "被拒的代理不该生效");
 	await waitFor("策略回到直连", () => policy.proxyRouteFor(TARGET).proxied === false);
 	const response = await call(route("/proxy-control/test"), { method: "POST", body: { testUrl: TARGET.href } });
@@ -761,8 +793,8 @@ console.log("\n内置来源：把控制权交回启动器那层");
 		assert.equal(response.body.environment.proxy, proxyA.url, "界面要能看到环境里是什么");
 		assert.equal(response.body.environment.available, true);
 		assert.match(response.body.environment.path, /\.dsh\\\.env|\.dsh\/\.env/);
-		assert.match(response.body.effective.source, /插件不插手/);
-		assert.ok(response.body.effective.source.includes(proxyA.url), "提示里要点出那个仍在生效的地址");
+		assert.equal(response.body.effective.source.code, "builtin.proxy");
+		assert.equal(response.body.effective.source.params.proxy, proxyA.url, "提示里要点出那个仍在生效的地址");
 		assert.equal(await request(TARGET), "via A", "流量真的经启动器那层出去");
 	});
 	await test("内置模式不理手动字段：内置来源就是本进程直连（不装任何策略）", async () => {
@@ -771,7 +803,7 @@ console.log("\n内置来源：把控制权交回启动器那层");
 		const response = await call(probeRoute("/proxy-control/config"), { method: "POST", body: { proxy: proxyB.url, noProxy: "probe.invalid" } });
 		assert.equal(response.body.settings.mode, "env");
 		assert.equal(response.body.settings.noProxy, "probe.invalid", "字段照样保存，只是不生效");
-		assert.match(response.body.effective.source, /插件不插手/);
+		assert.equal(response.body.effective.source.code, "builtin.proxy");
 		assert.equal(response.body.effective.layer, "launch", "手填地址不该覆盖环境变量");
 		assert.equal(policy.proxyRouteFor(new URL("http://keep.direct/")).proxied, true, "内置模式下直连名单不参与");
 	});

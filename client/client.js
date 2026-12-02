@@ -47,6 +47,22 @@ window.__ModuleLoader__.load({
 			systemWebOnly: '这一项只在桌面版提供：它读的是运行 dsh 那台机器的 Windows 设置，Web 端不提供。',
 			systemWindowsOnly: '这一项只在 Windows 上有：它读的是 Windows 的 Internet Settings。',
 
+			// 结构化消息：宿主只发 `{ code, params }`，文案在这里按语言取。
+			valueSeparator: '：',
+			listSeparator: '；',
+			msg_proxy_empty: '未填写代理地址',
+			msg_proxy_invalid: '不是合法的 URL（要带协议，例如 http://127.0.0.1:7890）',
+			msg_proxy_socks:
+				'{scheme}// 不支持：DSH 本身只接受 http:// 或 https:// 代理，SOCKS 会被跳过 —— 请求会直连，不经过代理。请改用代理软件提供的 HTTP 端口（混合端口通常就是 HTTP）',
+			msg_proxy_scheme: '{scheme}// 不是受支持的代理协议（只接受 http:// 和 https://）',
+			msg_manual_empty: '手动模式尚未填写代理地址',
+			msg_noProxy_cidr: '{entry}：不支持 CIDR，这条会被忽略；请写成主机名或域名后缀',
+			msg_system_pac: '系统配置了 PAC 自动配置脚本，DSH 不解析 PAC，已忽略',
+			msg_system_bypass: '系统 bypass 列表里的通配写法（如 127.*、<local>）DSH 不支持，已忽略；回环地址始终直连',
+			msg_builtin_conflict:
+				'启动环境里也有代理（{proxy}，来自 {from}）。子进程会跟随它，本插件只决定本进程内的路由；要消除歧义，就只留一个来源。',
+			msg_policy_refused: '策略模块没有采用这份代理配置（{proxy}），原因见日志',
+
 			address: '代理地址',
 			addressHelp:
 				'例如 http://127.0.0.1:7890。注意 DSH 本身只接受 http:// 或 https:// 代理地址，SOCKS 填了不会生效（请求会直连）。',
@@ -102,6 +118,21 @@ window.__ModuleLoader__.load({
 			systemPac: 'PAC script (DSH does not parse it)',
 			systemWebOnly: 'This one is desktop-only: it reads the Windows settings of the machine running dsh, and the web build does not offer it.',
 			systemWindowsOnly: 'This one exists on Windows only: it reads the Windows Internet Settings.',
+
+			valueSeparator: ': ',
+			listSeparator: '; ',
+			msg_proxy_empty: 'No proxy address yet',
+			msg_proxy_invalid: 'Not a valid URL (include a scheme, e.g. http://127.0.0.1:7890)',
+			msg_proxy_socks:
+				'{scheme}// is not supported: DSH itself only accepts http:// or https:// proxies, so SOCKS is skipped — those requests go direct, not through the proxy. Use the HTTP port your proxy app provides (the mixed port usually is HTTP).',
+			msg_proxy_scheme: '{scheme}// is not a supported proxy scheme (http:// and https:// only)',
+			msg_manual_empty: 'Manual mode has no proxy address yet',
+			msg_noProxy_cidr: '{entry}: CIDR is not supported, so this entry is ignored; write a hostname or a domain suffix instead',
+			msg_system_pac: 'The system has a PAC script; DSH does not parse PAC, so it was ignored',
+			msg_system_bypass: 'Wildcard entries in the system bypass list (such as 127.*, <local>) are not supported by DSH and were ignored; loopback stays direct anyway',
+			msg_builtin_conflict:
+				'The launch environment also has a proxy ({proxy}, from {from}). Subprocesses follow it while this plugin only decides routing inside this process; keep one source to remove the ambiguity.',
+			msg_policy_refused: 'The policy module did not adopt this proxy configuration ({proxy}); see the log for the reason.',
 
 			address: 'Proxy address',
 			addressHelp:
@@ -344,6 +375,27 @@ window.__ModuleLoader__.load({
 			return ''
 		}
 
+		/**
+		 * 把宿主发来的结构化消息翻成本语言的文本。
+		 *
+		 * 宿主只发 `{ code, params }`（日志与 API 也用这套代码），文案全在词典的 `msg_*` 里，
+		 * 所以中英各一份、不会再出现"英文界面里飘中文"。
+		 *
+		 * @param copy - 当前语言的词典。
+		 * @param value - `{ code, params? }`，或旧路径留下的字符串。
+		 * @returns 一行文本；未知代码退化为代码本身（宁可露出代码，也不要显示空白）。
+		 */
+		function describeMessage(copy, value) {
+			if (value === undefined || value === null || value === '') return ''
+			if (typeof value === 'string') return value
+			const params = Object.assign({}, value.params)
+			// 冲突提示里的"来自"有两种：具体文件路径，或含糊的层名（层名要换成本地话）。
+			if (value.code === 'builtin.conflict' && params.fromKind === 'layer') params.from = copy.envFromProcess
+			const template = copy['msg_' + String(value.code).split('.').join('_')]
+			if (typeof template !== 'string') return String(value.code)
+			return template.replace(/\{(\w+)\}/gu, (whole, name) => (params[name] === undefined ? whole : String(params[name])))
+		}
+
 		function Panel(props) {
 			const locale = props.locale
 			const t = locale.bind(NS)
@@ -352,6 +404,7 @@ window.__ModuleLoader__.load({
 				() => locale.getSnapshot()
 			)
 			const copy = String((snapshot && snapshot.active) || '').toLowerCase().startsWith('zh') ? zh : en
+			const describe = (value) => describeMessage(copy, value)
 
 			const [status, setStatus] = useState(null)
 			const [draft, setDraft] = useState(null)
@@ -564,7 +617,7 @@ window.__ModuleLoader__.load({
 			 * 以前它们和"当前状态"挤在一个带分隔线的块里；那两行标签去掉之后，这里只剩这些
 			 * 真出了问题才会出现的话，所以不再需要标题与分隔线。
 			 */
-			const diagnostics = [effective.error, ...(effective.notes || []), ...warnings].filter((line) => typeof line === 'string' && line !== '')
+			const diagnostics = [describe(effective.error), effective.problem === true ? describe(effective.source) : '', ...(effective.notes || []).map((note) => describe(note)), ...warnings.map((warning) => describe(warning))].filter((line) => line !== '')
 
 			return h(
 				'div',
@@ -689,13 +742,13 @@ window.__ModuleLoader__.load({
 					)
 				),
 
-				// 系统模式下的补充说明：PAC 与探测过程中记下的提示。
-				systemMode && status.system && (status.system.autoConfigUrl || (detection && detection.notes && detection.notes.length))
+				// 系统模式下的补充说明：系统里配的 PAC 地址（DSH 不解析它）。
+				// 探测过程记下的提示不在这里 —— 它们已经进了下面统一的 diagnostics。
+				systemMode && status.system && status.system.autoConfigUrl
 					? h(
 							'div',
 							{ style: { color: COLOR.dim, fontSize: '12px', lineHeight: '18px', padding: '10px 0 0' } },
-							status.system.autoConfigUrl ? h('div', null, copy.systemPac + '：' + status.system.autoConfigUrl) : null,
-							detection && detection.notes && detection.notes.length ? h('div', null, detection.notes.join('；')) : null
+							h('div', null, copy.systemPac + copy.valueSeparator + status.system.autoConfigUrl)
 						)
 					: null,
 
