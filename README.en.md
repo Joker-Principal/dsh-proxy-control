@@ -26,6 +26,8 @@ Or use **Settings → Plugins → Add plugin** and pick the directory. **Restart
 
 The panel lives under **Settings → Proxy**. Pick one of the three sources — each row's `?` explains what it reads and when to pick it, and the panel shows which one is in effect, so it is not repeated here.
 
+![Settings panel](docs/settings.png)
+
 - Hand-typed fields **save on blur**, or on Enter; there is no save button.
 - **Test** goes through DSH's own call path (global `fetch`), so it answers "what will happen once this configuration is in effect".
 
